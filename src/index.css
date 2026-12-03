@@ -1,0 +1,109 @@
+@import "tailwindcss";
+
+:root {
+  --app-font: "Vazirmatn", Tahoma, system-ui, sans-serif;
+  --ink: #1b2a4e;
+  --ink-soft: #646b84;
+  --ink-faint: #9ea4b8;
+  --line: #dde1ec;
+  --line-soft: #e9ecf4;
+  --bg: #f4f5fa;
+  --surface: #ffffff;
+  --violet: #5b3fd6;
+  --violet-bright: #5b3df5;
+  --violet-dark: #4a2fb8;
+  --violet-tint: #eee9ff;
+  --lavender-hero: #e4dcff;
+  --lavender-splash: #e2d5ff;
+  --good: #23794f;
+  --good-soft: #e3f5ec;
+  --bad: #c4323a;
+  --bad-soft: #fde8e9;
+  --warn: #986000;
+  --warn-soft: #fff4dd;
+  --shadow-card: 0 1px 3px rgba(27, 42, 78, 0.08);
+  --shadow-nav: 0 8px 24px rgba(27, 42, 78, 0.12);
+  --shadow-toast: 0 10px 28px rgba(27, 42, 78, 0.22);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-width: 320px;
+  min-height: 100dvh;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--app-font);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: var(--app-font);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.owl-blend-lavender {
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 58%, rgba(0, 0, 0, 0.82) 76%, transparent 98%);
+  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 58%, rgba(0, 0, 0, 0.82) 76%, transparent 98%);
+}
+
+.owl-blend-white {
+  mix-blend-mode: multiply;
+}
+
+@keyframes owlFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.015);
+  }
+}
+
+@keyframes splashPop {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-owl-float {
+  animation: owlFloat 3.4s ease-in-out infinite;
+}
+
+.animate-splash-pop {
+  animation: splashPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-owl-float,
+  .animate-splash-pop {
+    animation: none;
+  }
+}
