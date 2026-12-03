@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,15 +19,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -35,12 +37,37 @@ import com.example.ui.theme.Ink
 import com.example.ui.theme.LavenderSplashCenter
 import com.example.ui.theme.LavenderSplashEdge
 import com.example.ui.theme.SplashSubtitleColor
-import com.example.ui.theme.Violet
+import kotlin.random.Random
+
+private val SPLASH_TAGLINES = listOf(
+    "حواسش به دخل‌وخرج ماهانه‌ت هست",
+    "یه نگاه دقیق به بودجه، یه خیال راحت تا آخر ماه",
+    "خرج‌های کوچیک امروز، پس‌انداز بزرگ فردا",
+    "همراه هوشمندت برای حساب‌وکتاب شخصی و گروهی",
+    "بیدار می‌مونه تا بودجه‌ت از دستت در نره",
+    "شفافیت مالی یعنی آرامش بیشتر در طول ماه",
+    "هر تومن برنامه‌ریزی‌شده، یه قدم به هدفت نزدیک‌تره",
+    "دخل‌وخرج مشترک و شخصی، همه در یک نگاه ساده",
+    "با جغد، آخر ماه هیچ غافلگیری‌ای در کار نیست",
+    "مدیریت هوشمند هزینه‌ها؛ ساده، آنلاین و همیشه همراهت"
+)
+
+private const val PREFS_SPLASH = "joghd_splash_prefs"
+private const val KEY_LAST_TAGLINE_INDEX = "last_tagline_index"
 
 @Composable
-fun SplashScreen(
-    onSkip: () -> Unit
-) {
+fun SplashScreen() {
+    val context = LocalContext.current
+
+    val tagline = remember {
+        val prefs = context.getSharedPreferences(PREFS_SPLASH, Context.MODE_PRIVATE)
+        val lastIdx = prefs.getInt(KEY_LAST_TAGLINE_INDEX, -1)
+        val candidates = SPLASH_TAGLINES.indices.filter { it != lastIdx }
+        val nextIdx = candidates[Random.nextInt(candidates.size)]
+        prefs.edit().putInt(KEY_LAST_TAGLINE_INDEX, nextIdx).apply()
+        SPLASH_TAGLINES[nextIdx]
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "owlFloat")
     val floatOffset by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -65,7 +92,7 @@ fun SplashScreen(
                 )
             )
             .statusBarsPadding()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 28.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -81,38 +108,26 @@ fun SplashScreen(
                     .offset(y = floatOffset.dp)
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
                 text = "جغد",
-                fontSize = 32.sp,
+                fontSize = 34.sp,
                 fontWeight = FontWeight.Black,
                 color = Ink
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "حواسش به مخارج ماهانه‌ت هست",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = SplashSubtitleColor
+                text = tagline,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 24.sp,
+                textAlign = TextAlign.Center,
+                color = SplashSubtitleColor,
+                modifier = Modifier.testTag("splash_tagline_text")
             )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            TextButton(
-                onClick = onSkip,
-                modifier = Modifier.testTag("splash_skip_button")
-            ) {
-                Text(
-                    text = "ادامه",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Violet,
-                    textDecoration = TextDecoration.Underline
-                )
-            }
         }
     }
 }

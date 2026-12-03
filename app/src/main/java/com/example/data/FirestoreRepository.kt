@@ -1,0 +1,1060 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.model.ActivityIconType
+import com.example.model.ActivityItem
+import com.example.model.ActivityStatus
+import com.example.model.BackupPayload
+import com.example.model.Category
+import com.example.model.CategoryTone
+import com.example.model.Expense
+import com.example.model.ExpenseType
+import com.example.model.GroupInvitePreview
+import com.example.model.GroupMonthLedger
+import com.example.model.PaymentMethod
+import com.example.model.SharedExpense
+import com.example.model.SharedGroup
+import com.example.model.SharedIncome
+import com.example.model.UserProfile
+import com.example.util.formatToman
+import com.example.util.getCurrentJalaliMonthKey
+import com.example.util.getMonthLabel
+import com.example.util.isValidMonthKey
+import com.example.util.normalizeCardNumber
+import com.example.util.shiftJalaliMonth
+import com.example.util.toPersianDigits
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.security.SecureRandom
+import java.util.UUID
+
+class FirestoreRepository(context: Context) {
+
+    private val databaseId: String = context.getString(R.string.firestore_database_id)
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(databaseId)
+    private val auth get() = Firebase.auth
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("کاربر وارد حساب نشده است.")
+
+    private fun userDocRef(uid: String) = db.collection("users").document(uid)
+    private fun categoriesCol(uid: String) = userDocRef(uid).collection("categories")
+    private fun expensesCol(uid: String) = userDocRef(uid).collection("expenses")
+    private fun activitiesCol(uid: String) = userDocRef(uid).collection("activities")
+    private fun groupsCol() = db.collection("groups")
+    private fun groupInvitesCol() = db.collection("groupInvites")
+    private fun groupMonthDocRef(groupId: String, monthKey: String) =
+        groupsCol().document(groupId).collection("months").document(monthKey)
+
+    private fun newDocId(prefix: String): String =
+        "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+
+    private fun generateInviteCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = SecureRandom()
+        return buildString(6) {
+            repeat(6) {
+                append(alphabet[random.nextInt(alphabet.length)])
+            }
+        }
+    }
+
+    // ==================== BOOTSTRAP & PERSONAL OBSERVERS ====================
+
+    suspend fun ensureUserInitialized(user: FirebaseUser): Result<Unit> = runCatching {
+        val uid = user.uid
+        val path = "users/$uid"
+        val snap = try {
+            userDocRef(uid).get().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+        }
+        if (snap.exists()) return@runCatching
+
+        val activeMonth = getCurrentJalaliMonthKey()
+        val displayName = user.displayName?.trim()?.takeIf { it.length >= 2 }?.take(60)
+            ?: user.email?.substringBefore("@")?.take(60)
+            ?: "کاربر جغد"
+
+        val batch = db.batch()
+        val profileData = buildMap<String, Any> {
+            put("userId", uid)
+            put("name", displayName)
+            user.email?.trim()?.takeIf { it.isNotEmpty() }?.let { put("email", it.take(120)) }
+            put("avatarId", 1)
+            put("card", "")
+            put("monthlyBudget", 0L)
+            put("pushEnabled", true)
+            put("activeMonth", activeMonth)
+            put("dismissedReminderIds", emptyList<String>())
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+        batch.set(userDocRef(uid), profileData)
+
+        // Starter personal categories
+        val starters = listOf(
+            Triple("خرید و خوراک", "🛒", CategoryTone.EMERALD) to 4_000_000L,
+            Triple("رستوران و کافه", "🍽️", CategoryTone.AMBER) to 2_000_000L,
+            Triple("رفت‌وآمد", "🚗", CategoryTone.SKY) to 1_500_000L,
+            Triple("قبض و اینترنت", "💡", CategoryTone.SLATE) to 1_000_000L
+        )
+        starters.forEach { (meta, budget) ->
+            val catId = newDocId("cat")
+            batch.set(
+                categoriesCol(uid).document(catId),
+                mapOf(
+                    "ownerId" to uid,
+                    "name" to meta.first,
+                    "emoji" to meta.second,
+                    "tone" to meta.third.wireKey,
+                    "monthlyBudget" to budget,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+        }
+    }
+
+    fun observeUserDoc(uid: String): Flow<UserProfileDoc?> {
+        val path = "users/$uid"
+        return userDocRef(uid)
+            .snapshots()
+            .map { snapshot ->
+                if (snapshot.exists()) {
+                    snapshot.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else {
+                    null
+                }
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.GET, path) }
+    }
+
+    fun observeCategories(uid: String): Flow<List<Category>> {
+        val path = "users/$uid/categories"
+        return categoriesCol(uid)
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(CategoryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
+                }
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.LIST, path) }
+    }
+
+    fun observeExpenses(uid: String): Flow<List<Expense>> {
+        val path = "users/$uid/expenses"
+        return expensesCol(uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
+                }
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.LIST, path) }
+    }
+
+    fun observeActivities(uid: String): Flow<List<ActivityItem>> {
+        val path = "users/$uid/activities"
+        return activitiesCol(uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(120)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(ActivityDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
+                }
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.LIST, path) }
+    }
+
+    // ==================== PERSONAL WORKSPACE MUTATIONS ====================
+
+    suspend fun saveProfile(
+        profile: UserProfile,
+        memberGroupIds: List<String>
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid"
+        val cleanName = profile.name.trim().take(60).ifEmpty { "کاربر جغد" }
+        val cleanCard = normalizeCardNumber(profile.card)
+        val safeAvatar = profile.avatarId.coerceIn(1, 9)
+
+        try {
+            userDocRef(uid).update(
+                mapOf(
+                    "name" to cleanName,
+                    "avatarId" to safeAvatar,
+                    "card" to cleanCard,
+                    "monthlyBudget" to profile.monthlyBudget.coerceAtLeast(0L),
+                    "pushEnabled" to profile.pushEnabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+
+        // Propagate updated display name & avatar to all shared groups the user belongs to
+        memberGroupIds.forEach { gid ->
+            runCatching {
+                groupsCol().document(gid).update(
+                    mapOf(
+                        "memberNames.$uid" to cleanName,
+                        "memberAvatars.$uid" to safeAvatar,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+    }
+
+    suspend fun setActiveMonth(monthKey: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        if (!isValidMonthKey(monthKey)) return@runCatching
+        val path = "users/$uid"
+        try {
+            userDocRef(uid).update(
+                mapOf(
+                    "activeMonth" to monthKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun dismissReminder(reminderId: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid"
+        try {
+            userDocRef(uid).update(
+                mapOf(
+                    "dismissedReminderIds" to FieldValue.arrayUnion(reminderId),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun addCategory(
+        name: String,
+        emoji: String,
+        tone: CategoryTone,
+        monthlyBudget: Long,
+        description: String?,
+        activeMonth: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val catId = newDocId("cat")
+        val actId = newDocId("act")
+        val cleanName = name.trim().take(48)
+        val path = "users/$uid/categories/$catId"
+
+        val catData = buildMap<String, Any> {
+            put("ownerId", uid)
+            put("name", cleanName)
+            put("emoji", emoji.trim().take(12).ifEmpty { "🧾" })
+            put("tone", tone.wireKey)
+            put("monthlyBudget", monthlyBudget.coerceAtLeast(0L))
+            description?.trim()?.takeIf { it.isNotEmpty() }?.let { put("description", it.take(120)) }
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+
+        val actData = buildMap<String, Any> {
+            put("ownerId", uid)
+            put("icon", ActivityIconType.CATEGORY.wireKey)
+            put("summary", "دسته «$cleanName» ساخته شد")
+            put(
+                "detail",
+                if (monthlyBudget > 0L) "بودجه ماهانه: ${formatToman(monthlyBudget)} تومان"
+                else "بدون سقف بودجه ماهانه"
+            )
+            if (monthlyBudget > 0L) {
+                put("financialLabel", "سقف ${formatToman(monthlyBudget)} تومان")
+                put("status", ActivityStatus.NEUTRAL.wireKey)
+            }
+            put("categoryId", catId)
+            put("monthKey", activeMonth)
+            put("createdAt", FieldValue.serverTimestamp())
+        }
+
+        val batch = db.batch()
+        batch.set(categoriesCol(uid).document(catId), catData)
+        batch.set(activitiesCol(uid).document(actId), actData)
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+        }
+    }
+
+    suspend fun updateCategory(
+        categoryId: String,
+        name: String,
+        emoji: String,
+        tone: CategoryTone,
+        monthlyBudget: Long,
+        description: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/categories/$categoryId"
+        val updates = mutableMapOf<String, Any>(
+            "name" to name.trim().take(48),
+            "emoji" to emoji.trim().take(12).ifEmpty { "🧾" },
+            "tone" to tone.wireKey,
+            "monthlyBudget" to monthlyBudget.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val cleanDesc = description?.trim()?.take(120)
+        if (!cleanDesc.isNullOrEmpty()) {
+            updates["description"] = cleanDesc
+        } else {
+            updates["description"] = FieldValue.delete()
+        }
+        try {
+            categoriesCol(uid).document(categoryId).update(updates).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun deleteCategory(
+        categoryId: String,
+        categoryName: String,
+        relatedExpenseIds: List<String>,
+        activeMonth: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/categories/$categoryId"
+        val batch = db.batch()
+        batch.delete(categoriesCol(uid).document(categoryId))
+        relatedExpenseIds.take(400).forEach { expId ->
+            batch.delete(expensesCol(uid).document(expId))
+        }
+        val actId = newDocId("act")
+        batch.set(
+            activitiesCol(uid).document(actId),
+            mapOf(
+                "ownerId" to uid,
+                "icon" to ActivityIconType.DELETE.wireKey,
+                "summary" to "دسته «${categoryName.take(48)}» حذف شد",
+                "detail" to "به همراه ${toPersianDigits(relatedExpenseIds.size)} هزینه ثبت‌شده",
+                "monthKey" to activeMonth,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    suspend fun addExpense(
+        categoryId: String,
+        categoryName: String,
+        monthKey: String,
+        title: String,
+        amount: Long,
+        paymentMethod: PaymentMethod,
+        expenseType: ExpenseType,
+        dayOfMonth: Int,
+        note: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val expId = newDocId("exp")
+        val actId = newDocId("act")
+        val cleanTitle = title.trim().take(80)
+        val path = "users/$uid/expenses/$expId"
+
+        val expData = buildMap<String, Any> {
+            put("ownerId", uid)
+            put("categoryId", categoryId)
+            put("monthKey", monthKey)
+            put("title", cleanTitle)
+            put("amount", amount)
+            put("paymentMethod", paymentMethod.wireKey)
+            put("expenseType", expenseType.wireKey)
+            note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(240)) }
+            put("dayOfMonth", dayOfMonth.coerceIn(1, 31))
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+
+        val actData = buildMap<String, Any> {
+            put("ownerId", uid)
+            put("icon", ActivityIconType.EXPENSE.wireKey)
+            put("summary", "هزینه «$cleanTitle» ثبت شد")
+            put("detail", "$categoryName · ${paymentMethod.label}")
+            put("financialLabel", "− ${formatToman(amount)} تومان")
+            put("status", ActivityStatus.DEBT.wireKey)
+            put("categoryId", categoryId)
+            put("expenseId", expId)
+            put("monthKey", monthKey)
+            put("createdAt", FieldValue.serverTimestamp())
+        }
+
+        val batch = db.batch()
+        batch.set(expensesCol(uid).document(expId), expData)
+        batch.set(activitiesCol(uid).document(actId), actData)
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+        }
+    }
+
+    suspend fun updateExpense(
+        expenseId: String,
+        categoryId: String,
+        title: String,
+        amount: Long,
+        paymentMethod: PaymentMethod,
+        expenseType: ExpenseType,
+        dayOfMonth: Int,
+        note: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/expenses/$expenseId"
+        val updates = mutableMapOf<String, Any>(
+            "categoryId" to categoryId,
+            "title" to title.trim().take(80),
+            "amount" to amount,
+            "paymentMethod" to paymentMethod.wireKey,
+            "expenseType" to expenseType.wireKey,
+            "dayOfMonth" to dayOfMonth.coerceIn(1, 31),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val cleanNote = note?.trim()?.take(240)
+        if (!cleanNote.isNullOrEmpty()) {
+            updates["note"] = cleanNote
+        } else {
+            updates["note"] = FieldValue.delete()
+        }
+        try {
+            expensesCol(uid).document(expenseId).update(updates).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun deleteExpense(
+        expense: Expense,
+        categoryName: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/expenses/${expense.id}"
+        val actId = newDocId("act")
+        val batch = db.batch()
+        batch.delete(expensesCol(uid).document(expense.id))
+        batch.set(
+            activitiesCol(uid).document(actId),
+            mapOf(
+                "ownerId" to uid,
+                "icon" to ActivityIconType.DELETE.wireKey,
+                "summary" to "هزینه «${expense.title.take(60)}» حذف شد",
+                "detail" to categoryName,
+                "financialLabel" to "+ ${formatToman(expense.amount)} تومان",
+                "status" to ActivityStatus.CREDIT.wireKey,
+                "monthKey" to expense.monthKey,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    suspend fun copyPrevMonthRecurring(
+        allExpenses: List<Expense>,
+        activeMonth: String
+    ): Result<Int> = runCatching {
+        val uid = requireUserId()
+        val prevMonth = shiftJalaliMonth(activeMonth, -1)
+        val prevRecurring = allExpenses.filter {
+            it.monthKey == prevMonth && it.expenseType == ExpenseType.RECURRING
+        }
+        val existingSignatures = allExpenses
+            .filter { it.monthKey == activeMonth && it.expenseType == ExpenseType.RECURRING }
+            .map { "${it.categoryId}|${it.title}|${it.amount}" }
+            .toSet()
+
+        val toCopy = prevRecurring.filterNot {
+            "${it.categoryId}|${it.title}|${it.amount}" in existingSignatures
+        }
+        if (toCopy.isEmpty()) return@runCatching 0
+
+        val batch = db.batch()
+        toCopy.take(200).forEach { exp ->
+            val expId = newDocId("exp")
+            val data = buildMap<String, Any> {
+                put("ownerId", uid)
+                put("categoryId", exp.categoryId)
+                put("monthKey", activeMonth)
+                put("title", exp.title.take(80))
+                put("amount", exp.amount)
+                put("paymentMethod", exp.paymentMethod.wireKey)
+                put("expenseType", ExpenseType.RECURRING.wireKey)
+                exp.note?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(240)) }
+                put("dayOfMonth", exp.dayOfMonth.coerceIn(1, 31))
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            batch.set(expensesCol(uid).document(expId), data)
+        }
+        val actId = newDocId("act")
+        batch.set(
+            activitiesCol(uid).document(actId),
+            mapOf(
+                "ownerId" to uid,
+                "icon" to ActivityIconType.BUDGET.wireKey,
+                "summary" to "کپی ${toPersianDigits(toCopy.size)} هزینه ثابت از ${getMonthLabel(prevMonth)}",
+                "detail" to "برای ${getMonthLabel(activeMonth)}",
+                "monthKey" to activeMonth,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid/expenses")
+        }
+        toCopy.size
+    }
+
+    suspend fun importBackup(payload: BackupPayload, activeMonth: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val batch = db.batch()
+        val idMap = mutableMapOf<String, String>()
+
+        payload.categories.take(50).forEach { dto ->
+            val cleanName = dto.name.trim().take(48)
+            if (cleanName.isEmpty()) return@forEach
+            val newId = newDocId("cat")
+            dto.id?.let { idMap[it] = newId }
+            val data = buildMap<String, Any> {
+                put("ownerId", uid)
+                put("name", cleanName)
+                put("emoji", (dto.emoji?.trim()?.take(12).orEmpty()).ifEmpty { "🧾" })
+                put("tone", CategoryTone.fromWire(dto.tone).wireKey)
+                put("monthlyBudget", dto.monthlyBudget.coerceAtLeast(0L))
+                dto.description?.trim()?.takeIf { it.isNotEmpty() }?.let { put("description", it.take(120)) }
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            batch.set(categoriesCol(uid).document(newId), data)
+        }
+
+        payload.expenses.take(300).forEach { dto ->
+            val mappedCatId = idMap[dto.categoryId] ?: return@forEach
+            val cleanTitle = dto.title.trim().take(80)
+            if (cleanTitle.isEmpty() || dto.amount <= 0L) return@forEach
+            val month = if (isValidMonthKey(dto.monthKey)) dto.monthKey else activeMonth
+            val newExpId = newDocId("exp")
+            val data = buildMap<String, Any> {
+                put("ownerId", uid)
+                put("categoryId", mappedCatId)
+                put("monthKey", month)
+                put("title", cleanTitle)
+                put("amount", dto.amount)
+                put("paymentMethod", PaymentMethod.fromWire(dto.paymentMethod).wireKey)
+                put("expenseType", ExpenseType.fromWire(dto.expenseType).wireKey)
+                dto.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(240)) }
+                put("dayOfMonth", dto.dayOfMonth.coerceIn(1, 31))
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            batch.set(expensesCol(uid).document(newExpId), data)
+        }
+
+        payload.monthlyBudget?.takeIf { it >= 0L }?.let { cap ->
+            batch.update(
+                userDocRef(uid),
+                mapOf(
+                    "monthlyBudget" to cap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+        }
+    }
+
+    suspend fun clearPersonalData(
+        categoryIds: List<String>,
+        expenseIds: List<String>,
+        activityIds: List<String>
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val refs = buildList {
+            categoryIds.forEach { add(categoriesCol(uid).document(it)) }
+            expenseIds.forEach { add(expensesCol(uid).document(it)) }
+            activityIds.forEach { add(activitiesCol(uid).document(it)) }
+        }
+        refs.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it) }
+            try {
+                batch.commit().await()
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.DELETE, "users/$uid")
+            }
+        }
+    }
+
+    // ==================== SHARED GROUPS & INVITE LINKS ====================
+
+    fun observeMyGroups(uid: String): Flow<List<SharedGroup>> {
+        val path = "groups"
+        return groupsCol()
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(SharedGroupDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
+                }.sortedByDescending { it.createdAt }
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.LIST, path) }
+    }
+
+    fun observeGroupMonthLedger(groupId: String, monthKey: String): Flow<GroupMonthLedger> {
+        val path = "groups/$groupId/months/$monthKey"
+        return groupMonthDocRef(groupId, monthKey)
+            .snapshots()
+            .map { snapshot ->
+                parseGroupMonthLedger(
+                    groupId = groupId,
+                    monthKey = monthKey,
+                    rawData = if (snapshot.exists()) snapshot.data else null
+                )
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.GET, path) }
+    }
+
+    suspend fun createSharedGroup(
+        name: String,
+        emoji: String,
+        tone: CategoryTone,
+        description: String?,
+        activeMonth: String,
+        creatorName: String,
+        creatorAvatarId: Int
+    ): Result<SharedGroup> = runCatching {
+        val uid = requireUserId()
+        val groupId = newDocId("grp")
+        val inviteCode = generateInviteCode()
+        val cleanName = name.trim().take(50)
+        val cleanEmoji = emoji.trim().take(12).ifEmpty { "🏡" }
+        val cleanCreatorName = creatorName.trim().take(60).ifEmpty { "کاربر جغد" }
+        val safeAvatar = creatorAvatarId.coerceIn(1, 9)
+        val validMonth = if (isValidMonthKey(activeMonth)) activeMonth else getCurrentJalaliMonthKey()
+
+        val groupData = buildMap<String, Any> {
+            put("name", cleanName)
+            put("emoji", cleanEmoji)
+            put("tone", tone.wireKey)
+            description?.trim()?.takeIf { it.isNotEmpty() }?.let { put("description", it.take(140)) }
+            put("ownerId", uid)
+            put("inviteCode", inviteCode)
+            put("memberUids", listOf(uid))
+            put("memberNames", mapOf(uid to cleanCreatorName))
+            put("memberAvatars", mapOf(uid to safeAvatar))
+            put("latestMonthKey", validMonth)
+            put("latestIncomeTotal", 0L)
+            put("latestExpenseTotal", 0L)
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+
+        val inviteData = mapOf(
+            "groupId" to groupId,
+            "groupName" to cleanName,
+            "emoji" to cleanEmoji,
+            "ownerId" to uid,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+
+        val batch = db.batch()
+        batch.set(groupsCol().document(groupId), groupData)
+        batch.set(groupInvitesCol().document(inviteCode), inviteData)
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "groups/$groupId")
+        }
+
+        SharedGroup(
+            id = groupId,
+            name = cleanName,
+            emoji = cleanEmoji,
+            tone = tone,
+            description = description?.trim()?.takeIf { it.isNotEmpty() },
+            ownerId = uid,
+            inviteCode = inviteCode,
+            memberUids = listOf(uid),
+            memberNames = mapOf(uid to cleanCreatorName),
+            memberAvatars = mapOf(uid to safeAvatar),
+            latestMonthKey = validMonth,
+            latestIncomeTotal = 0L,
+            latestExpenseTotal = 0L,
+            createdAt = ""
+        )
+    }
+
+    suspend fun lookupGroupInvite(inviteCode: String): Result<GroupInvitePreview?> = runCatching {
+        requireUserId()
+        val normalized = inviteCode.trim().uppercase()
+        val path = "groupInvites/$normalized"
+        val snap = try {
+            groupInvitesCol().document(normalized).get().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+        }
+        if (!snap.exists()) return@runCatching null
+        snap.toObject(GroupInviteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
+    }
+
+    /**
+     * Joins a group using a validated invite code.
+     * Returns Pair(groupId, alreadyMember).
+     */
+    suspend fun joinGroupByInviteCode(
+        inviteCode: String,
+        memberName: String,
+        memberAvatarId: Int,
+        currentGroupIds: Set<String>
+    ): Result<Pair<String, Boolean>> = runCatching {
+        val uid = requireUserId()
+        val normalized = inviteCode.trim().uppercase()
+        val inviteSnap = try {
+            groupInvitesCol().document(normalized).get().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "groupInvites/$normalized")
+        }
+
+        val invite = inviteSnap.toObject(GroupInviteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: throw IllegalArgumentException("لینک یا کد دعوت معتبر نیست یا گروه حذف شده است.")
+
+        if (invite.groupId in currentGroupIds) {
+            return@runCatching invite.groupId to true
+        }
+
+        val cleanName = memberName.trim().take(60).ifEmpty { "کاربر جغد" }
+        val safeAvatar = memberAvatarId.coerceIn(1, 9)
+        val groupPath = "groups/${invite.groupId}"
+
+        try {
+            groupsCol().document(invite.groupId).update(
+                mapOf(
+                    "memberUids" to FieldValue.arrayUnion(uid),
+                    "memberNames.$uid" to cleanName,
+                    "memberAvatars.$uid" to safeAvatar,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupPath)
+        }
+
+        invite.groupId to false
+    }
+
+    suspend fun updateSharedGroupInfo(
+        group: SharedGroup,
+        name: String,
+        emoji: String,
+        tone: CategoryTone,
+        description: String?
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val cleanName = name.trim().take(50)
+        val cleanEmoji = emoji.trim().take(12).ifEmpty { "🏡" }
+        val updates = mutableMapOf<String, Any>(
+            "name" to cleanName,
+            "emoji" to cleanEmoji,
+            "tone" to tone.wireKey,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val cleanDesc = description?.trim()?.take(140)
+        if (!cleanDesc.isNullOrEmpty()) {
+            updates["description"] = cleanDesc
+        } else {
+            updates["description"] = FieldValue.delete()
+        }
+
+        val batch = db.batch()
+        batch.update(groupsCol().document(group.id), updates)
+        batch.update(
+            groupInvitesCol().document(group.inviteCode),
+            mapOf(
+                "groupName" to cleanName,
+                "emoji" to cleanEmoji
+            )
+        )
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "groups/${group.id}")
+        }
+    }
+
+    suspend fun leaveSharedGroup(groupId: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "groups/$groupId"
+        try {
+            groupsCol().document(groupId).update(
+                mapOf(
+                    "memberUids" to FieldValue.arrayRemove(uid),
+                    "memberNames.$uid" to FieldValue.delete(),
+                    "memberAvatars.$uid" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun deleteSharedGroup(group: SharedGroup, activeMonth: String): Result<Unit> = runCatching {
+        requireUserId()
+        val path = "groups/${group.id}"
+        // Delete active month ledger if it exists (ignore if absent)
+        runCatching {
+            groupMonthDocRef(group.id, activeMonth).delete().await()
+        }
+        val batch = db.batch()
+        batch.delete(groupInvitesCol().document(group.inviteCode))
+        batch.delete(groupsCol().document(group.id))
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    suspend fun saveSharedIncome(
+        groupId: String,
+        monthKey: String,
+        income: SharedIncome
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val entryId = income.id.ifBlank { newDocId("inc") }
+        val monthRef = groupMonthDocRef(groupId, monthKey)
+        val groupRef = groupsCol().document(groupId)
+        val path = "groups/$groupId/months/$monthKey"
+
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(monthRef)
+                val existingLedger = parseGroupMonthLedger(groupId, monthKey, if (snap.exists()) snap.data else null)
+
+                val incomesMap = existingLedger.incomes
+                    .associate { it.id to it.toLedgerEntryMap() }
+                    .toMutableMap()
+                incomesMap[entryId] = income.copy(id = entryId).toLedgerEntryMap()
+
+                val expensesMap = existingLedger.expenses
+                    .associate { it.id to it.toLedgerEntryMap() }
+
+                val totalIncome = existingLedger.incomes
+                    .filterNot { it.id == entryId }
+                    .sumOf { it.amount } + income.amount
+                val totalExpense = existingLedger.totalExpense
+
+                val payload = mapOf(
+                    "groupId" to groupId,
+                    "monthKey" to monthKey,
+                    "incomes" to incomesMap,
+                    "expenses" to expensesMap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.set(monthRef, payload)
+                tx.update(
+                    groupRef,
+                    mapOf(
+                        "latestMonthKey" to monthKey,
+                        "latestIncomeTotal" to totalIncome,
+                        "latestExpenseTotal" to totalExpense,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    suspend fun deleteSharedIncome(
+        groupId: String,
+        monthKey: String,
+        incomeId: String
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val monthRef = groupMonthDocRef(groupId, monthKey)
+        val groupRef = groupsCol().document(groupId)
+        val path = "groups/$groupId/months/$monthKey"
+
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(monthRef)
+                if (!snap.exists()) return@runTransaction
+                val existingLedger = parseGroupMonthLedger(groupId, monthKey, snap.data)
+
+                val remainingIncomes = existingLedger.incomes.filterNot { it.id == incomeId }
+                val incomesMap = remainingIncomes.associate { it.id to it.toLedgerEntryMap() }
+                val expensesMap = existingLedger.expenses.associate { it.id to it.toLedgerEntryMap() }
+
+                tx.set(
+                    monthRef,
+                    mapOf(
+                        "groupId" to groupId,
+                        "monthKey" to monthKey,
+                        "incomes" to incomesMap,
+                        "expenses" to expensesMap,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    groupRef,
+                    mapOf(
+                        "latestMonthKey" to monthKey,
+                        "latestIncomeTotal" to remainingIncomes.sumOf { it.amount },
+                        "latestExpenseTotal" to existingLedger.totalExpense,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    suspend fun saveSharedExpense(
+        groupId: String,
+        monthKey: String,
+        expense: SharedExpense
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val entryId = expense.id.ifBlank { newDocId("gexp") }
+        val monthRef = groupMonthDocRef(groupId, monthKey)
+        val groupRef = groupsCol().document(groupId)
+        val path = "groups/$groupId/months/$monthKey"
+
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(monthRef)
+                val existingLedger = parseGroupMonthLedger(groupId, monthKey, if (snap.exists()) snap.data else null)
+
+                val incomesMap = existingLedger.incomes
+                    .associate { it.id to it.toLedgerEntryMap() }
+
+                val expensesMap = existingLedger.expenses
+                    .associate { it.id to it.toLedgerEntryMap() }
+                    .toMutableMap()
+                expensesMap[entryId] = expense.copy(id = entryId).toLedgerEntryMap()
+
+                val totalIncome = existingLedger.totalIncome
+                val totalExpense = existingLedger.expenses
+                    .filterNot { it.id == entryId }
+                    .sumOf { it.amount } + expense.amount
+
+                tx.set(
+                    monthRef,
+                    mapOf(
+                        "groupId" to groupId,
+                        "monthKey" to monthKey,
+                        "incomes" to incomesMap,
+                        "expenses" to expensesMap,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    groupRef,
+                    mapOf(
+                        "latestMonthKey" to monthKey,
+                        "latestIncomeTotal" to totalIncome,
+                        "latestExpenseTotal" to totalExpense,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+        }
+    }
+
+    suspend fun deleteSharedExpense(
+        groupId: String,
+        monthKey: String,
+        expenseId: String
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val monthRef = groupMonthDocRef(groupId, monthKey)
+        val groupRef = groupsCol().document(groupId)
+        val path = "groups/$groupId/months/$monthKey"
+
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(monthRef)
+                if (!snap.exists()) return@runTransaction
+                val existingLedger = parseGroupMonthLedger(groupId, monthKey, snap.data)
+
+                val incomesMap = existingLedger.incomes.associate { it.id to it.toLedgerEntryMap() }
+                val remainingExpenses = existingLedger.expenses.filterNot { it.id == expenseId }
+                val expensesMap = remainingExpenses.associate { it.id to it.toLedgerEntryMap() }
+
+                tx.set(
+                    monthRef,
+                    mapOf(
+                        "groupId" to groupId,
+                        "monthKey" to monthKey,
+                        "incomes" to incomesMap,
+                        "expenses" to expensesMap,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    groupRef,
+                    mapOf(
+                        "latestMonthKey" to monthKey,
+                        "latestIncomeTotal" to existingLedger.totalIncome,
+                        "latestExpenseTotal" to remainingExpenses.sumOf { it.amount },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+}

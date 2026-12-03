@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">جغد | مدیریت مخارج ماهانه</string>
+    <string name="app_name">جغد</string>
     <string name="brand_short">جغد</string>
     <string name="splash_tagline">حواسش به مخارج ماهانه‌ت هست</string>
     <string name="nav_home">خانه</string>

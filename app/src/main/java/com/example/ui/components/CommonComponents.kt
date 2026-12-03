@@ -28,10 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Schedule
@@ -90,6 +92,7 @@ fun JoghdBottomNav(
 
     val items = listOf(
         NavEntry(TabPage.HOME, "خانه", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+        NavEntry(TabPage.GROUPS, "گروه‌ها", Icons.Filled.Groups, Icons.Outlined.Groups, "nav_groups"),
         NavEntry(TabPage.CATEGORIES, "دسته‌ها", Icons.Filled.GridView, Icons.Outlined.GridView, "nav_categories"),
         NavEntry(TabPage.ACTIVITY, "فعالیت‌ها", Icons.Filled.Schedule, Icons.Outlined.Schedule, "nav_activity"),
         NavEntry(TabPage.PROFILE, "پروفایل", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
@@ -99,7 +102,7 @@ fun JoghdBottomNav(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -118,7 +121,7 @@ fun JoghdBottomNav(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(5.dp),
+                    .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items.forEach { entry ->
@@ -126,12 +129,12 @@ fun JoghdBottomNav(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 58.dp)
+                            .heightIn(min = 56.dp)
                             .clip(CircleShape)
                             .background(if (isActive) Violet else Color.Transparent)
                             .clickable { onSelectPage(entry.page) }
                             .testTag(entry.tag)
-                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -139,12 +142,12 @@ fun JoghdBottomNav(
                             imageVector = if (isActive) entry.selectedIcon else entry.unselectedIcon,
                             contentDescription = entry.label,
                             tint = if (isActive) SurfaceWhite else InkSoft,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = entry.label,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isActive) SurfaceWhite else InkSoft,
                             maxLines = 1,

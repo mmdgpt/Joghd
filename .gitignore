@@ -5,6 +5,7 @@ app/build/
 local.properties
 .DS_Store
 *.log
+*-debug.log
 .env*
 !.env.example
 

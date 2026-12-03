@@ -1,0 +1,12 @@
+{
+  "firestore": {
+    "database": "ai-studio-android-joghd-de5c8c72-a3a7-470f-a6ae-4e033dd21875",
+    "rules": "firestore.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    },
+    "singleProjectMode": true
+  }
+}

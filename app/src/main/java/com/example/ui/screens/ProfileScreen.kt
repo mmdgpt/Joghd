@@ -28,11 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
@@ -61,7 +61,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +77,8 @@ import com.example.ui.theme.BadBorder
 import com.example.ui.theme.BadRed
 import com.example.ui.theme.BadSoft
 import com.example.ui.theme.BgPage
+import com.example.ui.theme.GoodGreen
+import com.example.ui.theme.GoodSoft
 import com.example.ui.theme.Ink
 import com.example.ui.theme.InkFaint
 import com.example.ui.theme.InkSoft
@@ -102,7 +103,6 @@ import kotlinx.coroutines.launch
 fun ProfileScreen(
     profile: UserProfile,
     onSaveProfile: suspend (UserProfile) -> Boolean,
-    onChangePassword: suspend (currentPassword: String, newPassword: String) -> Boolean,
     onOpenPushIntro: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -124,13 +124,6 @@ fun ProfileScreen(
     var pushEnabled by remember(profile.pushEnabled) { mutableStateOf(profile.pushEnabled) }
     var savingProfile by remember { mutableStateOf(false) }
     var copiedCard by remember { mutableStateOf(false) }
-
-    var currentPassword by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmNewPassword by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf("") }
-    var changingPassword by remember { mutableStateOf(false) }
-
     var confirmClear by remember { mutableStateOf(false) }
 
     val normalizedCard = normalizeCardNumber(cardInput)
@@ -171,7 +164,7 @@ fun ProfileScreen(
                 )
             }
 
-            // Card 1: Identity
+            // Card 1: Identity & Cloud Sync status
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -179,28 +172,53 @@ fun ProfileScreen(
                     shadowElevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OwlAvatar(avatarId = avatarId, size = OwlAvatarSize.XL)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = profile.name,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OwlAvatar(avatarId = avatarId, size = OwlAvatarSize.XL)
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "@${profile.username}",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkSoft
+                                    text = profile.name,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (profile.email.isNotBlank()) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = profile.email,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = InkSoft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(GoodSoft)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudDone,
+                                        contentDescription = null,
+                                        tint = GoodGreen,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "همگام‌سازی آنلاین فعال",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GoodGreen
+                                    )
+                                }
                             }
                         }
                     }
@@ -219,7 +237,7 @@ fun ProfileScreen(
                         Text("آواتار", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "یه آواتار جغدی انتخاب کن تا در صفحه اصلی و رسید ماهانه باهاش دیده بشی.",
+                            text = "یه آواتار جغدی انتخاب کن تا در صفحه اصلی و گروه‌های مشترک باهاش دیده بشی.",
                             fontSize = 13.sp,
                             color = InkSoft
                         )
@@ -275,25 +293,13 @@ fun ProfileScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Column {
-                            Text("اسمی که باهاش دیده می‌شی", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                            Text("اسمی که در برنامه و گروه‌ها دیده می‌شی", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                             Spacer(modifier = Modifier.height(6.dp))
                             JoghdTextField(
                                 value = name,
                                 onValueChange = { if (it.length <= 60) name = it },
                                 placeholder = "نام تو",
                                 modifier = Modifier.testTag("profile_name_input")
-                            )
-                        }
-
-                        Column {
-                            Text("نام کاربری", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            JoghdTextField(
-                                value = profile.username,
-                                onValueChange = {},
-                                placeholder = "",
-                                isLtr = true,
-                                readOnly = true
                             )
                         }
 
@@ -579,114 +585,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Card 5: Change Password
-            item {
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = SurfaceWhite,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Key, contentDescription = null, tint = Violet, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("تغییر رمز عبور", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
-                        }
-
-                        Column {
-                            Text("رمز عبور فعلی", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            JoghdTextField(
-                                value = currentPassword,
-                                onValueChange = { currentPassword = it },
-                                placeholder = "••••••••",
-                                isLtr = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                visualTransformation = PasswordVisualTransformation()
-                            )
-                        }
-
-                        Column {
-                            Text("رمز عبور جدید", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            JoghdTextField(
-                                value = newPassword,
-                                onValueChange = { newPassword = it },
-                                placeholder = "حداقل ۶ کاراکتر",
-                                isLtr = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                visualTransformation = PasswordVisualTransformation()
-                            )
-                        }
-
-                        Column {
-                            Text("تکرار رمز جدید", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            JoghdTextField(
-                                value = confirmNewPassword,
-                                onValueChange = { confirmNewPassword = it },
-                                placeholder = "••••••••",
-                                isLtr = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                visualTransformation = PasswordVisualTransformation()
-                            )
-                        }
-
-                        if (passwordError.isNotEmpty()) {
-                            Text(passwordError, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadRed)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                if (changingPassword) return@OutlinedButton
-                                if (currentPassword.isEmpty()) {
-                                    passwordError = "رمز عبور فعلی را وارد کن."
-                                    return@OutlinedButton
-                                }
-                                if (newPassword.length < 6) {
-                                    passwordError = "رمز عبور جدید باید حداقل ۶ کاراکتر باشد."
-                                    return@OutlinedButton
-                                }
-                                if (newPassword != confirmNewPassword) {
-                                    passwordError = "رمز عبور جدید و تکرار آن یکسان نیستند."
-                                    return@OutlinedButton
-                                }
-                                passwordError = ""
-                                changingPassword = true
-                                scope.launch {
-                                    val ok = onChangePassword(currentPassword, newPassword)
-                                    if (ok) {
-                                        currentPassword = ""
-                                        newPassword = ""
-                                        confirmNewPassword = ""
-                                    }
-                                    changingPassword = false
-                                }
-                            },
-                            enabled = !changingPassword && currentPassword.isNotEmpty() && newPassword.isNotEmpty(),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, LineColor),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("profile_change_password_button")
-                        ) {
-                            Text(
-                                text = if (changingPassword) "در حال تغییر رمز…" else "به‌روزرسانی رمز عبور",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Ink
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Card 6: Backup, Import, Clear & Logout
+            // Card 5: Backup, Import, Clear & Logout
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -739,7 +638,7 @@ fun ProfileScreen(
                         ) {
                             Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = BadRed, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("پاک‌سازی تمام مخارج و دسته‌ها", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BadRed)
+                            Text("پاک‌سازی مخارج و دسته‌های شخصی", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BadRed)
                         }
 
                         Button(
@@ -753,7 +652,7 @@ fun ProfileScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("خروج از حساب کاربری", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("خروج از حساب گوگل", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -794,7 +693,7 @@ fun ProfileScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "همه اطلاعات مالی پاک بشه؟",
+                        text = "همه اطلاعات مالی شخصی پاک بشه؟",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Ink,
@@ -802,7 +701,7 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "تمام دسته‌ها، مخارج و فعالیت‌های ثبت‌شده در حساب شما حذف می‌شوند. قبلش می‌تونی فایل پشتیبان بگیری.",
+                        text = "تمام دسته‌ها، مخارج و فعالیت‌های شخصی شما حذف می‌شوند (گروه‌های مشترک دست‌نخورده می‌مانند).",
                         fontSize = 13.sp,
                         color = InkSoft,
                         lineHeight = 22.sp,

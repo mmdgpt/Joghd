@@ -26,6 +26,7 @@ enum class ExpenseType(val wireKey: String) {
 
 enum class TabPage {
     HOME,
+    GROUPS,
     CATEGORIES,
     ACTIVITY,
     PROFILE
@@ -86,8 +87,9 @@ enum class CategoryBudgetStatus {
 }
 
 data class UserProfile(
+    val userId: String = "",
     val name: String,
-    val username: String,
+    val email: String = "",
     val avatarId: Int = 1,
     val card: String = "",
     val monthlyBudget: Long = 0L,
@@ -128,6 +130,85 @@ data class ActivityItem(
     val expenseId: String? = null,
     val monthKey: String,
     val createdAt: String
+)
+
+data class SharedGroup(
+    val id: String,
+    val name: String,
+    val emoji: String,
+    val tone: CategoryTone,
+    val description: String? = null,
+    val ownerId: String,
+    val inviteCode: String,
+    val memberUids: List<String>,
+    val memberNames: Map<String, String>,
+    val memberAvatars: Map<String, Int>,
+    val latestMonthKey: String,
+    val latestIncomeTotal: Long,
+    val latestExpenseTotal: Long,
+    val createdAt: String
+) {
+    val memberCount: Int get() = memberUids.size
+    val latestBalance: Long get() = latestIncomeTotal - latestExpenseTotal
+}
+
+data class GroupInvitePreview(
+    val inviteCode: String,
+    val groupId: String,
+    val groupName: String,
+    val emoji: String,
+    val ownerId: String
+)
+
+data class SharedIncome(
+    val id: String,
+    val title: String,
+    val amount: Long,
+    val addedByUid: String,
+    val addedByName: String,
+    val dayOfMonth: Int,
+    val note: String? = null,
+    val createdAtMillis: Long
+)
+
+data class SharedExpense(
+    val id: String,
+    val title: String,
+    val amount: Long,
+    val categoryEmoji: String,
+    val categoryLabel: String,
+    val paidByUid: String,
+    val paidByName: String,
+    val paymentMethod: PaymentMethod,
+    val dayOfMonth: Int,
+    val note: String? = null,
+    val createdAtMillis: Long
+)
+
+data class GroupMonthLedger(
+    val groupId: String,
+    val monthKey: String,
+    val incomes: List<SharedIncome> = emptyList(),
+    val expenses: List<SharedExpense> = emptyList()
+) {
+    val totalIncome: Long get() = incomes.sumOf { it.amount }
+    val totalExpense: Long get() = expenses.sumOf { it.amount }
+    val remainingBalance: Long get() = totalIncome - totalExpense
+    val percentSpent: Int
+        get() = when {
+            totalIncome > 0L -> ((totalExpense.toDouble() / totalIncome.toDouble()) * 100.0).toInt()
+            totalExpense > 0L -> 100
+            else -> 0
+        }
+}
+
+data class GroupMemberStats(
+    val uid: String,
+    val name: String,
+    val avatarId: Int,
+    val owner: Boolean,
+    val incomeContributed: Long,
+    val expensePaid: Long
 )
 
 data class BankInfo(
@@ -230,6 +311,46 @@ val CATEGORY_EMOJI_CHOICES = listOf(
     CategoryEmojiChoice("🌿", "گل و گیاه", CategoryTone.EMERALD),
     CategoryEmojiChoice("🧾", "سایر", CategoryTone.PURPLE)
 )
+
+val GROUP_EMOJI_CHOICES = listOf(
+    CategoryEmojiChoice("🏡", "خانه و خانواده", CategoryTone.PURPLE),
+    CategoryEmojiChoice("🤝", "دخل‌وخرج مشترک", CategoryTone.EMERALD),
+    CategoryEmojiChoice("✈️", "سفر و گردش", CategoryTone.SKY),
+    CategoryEmojiChoice("🏢", "هم‌اتاقی", CategoryTone.SLATE),
+    CategoryEmojiChoice("🎉", "دورهمی و مهمانی", CategoryTone.AMBER),
+    CategoryEmojiChoice("💼", "تیم و پروژه", CategoryTone.ROSE),
+    CategoryEmojiChoice("🛒", "خرید مشترک", CategoryTone.EMERALD),
+    CategoryEmojiChoice("🚗", "ماشین و مسیر", CategoryTone.SKY)
+)
+
+fun buildGroupInviteLink(inviteCode: String): String =
+    "https://joghd.app/join/${inviteCode.uppercase()}"
+
+fun buildGroupDeepLink(inviteCode: String): String =
+    "joghd://join/${inviteCode.uppercase()}"
+
+/**
+ * Extracts a normalized 6..12 char uppercase alphanumeric invite code from:
+ * - Full HTTPS link: https://joghd.app/join/ABC123
+ * - Deep link: joghd://join/ABC123
+ * - Pasted share text containing the link or code
+ * - Raw code: ABC123
+ */
+fun extractInviteCode(rawInput: String): String? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return null
+
+    val linkRegex = Regex("""(?:https?://joghd\.app/join/|joghd://join/)([A-Za-z0-9]{6,12})""", RegexOption.IGNORE_CASE)
+    linkRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let {
+        return it.uppercase()
+    }
+
+    val cleanCode = trimmed.replace(Regex("[^A-Za-z0-9]"), "").uppercase()
+    if (cleanCode.length in 6..12) {
+        return cleanCode
+    }
+    return null
+}
 
 @Serializable
 data class BackupCategoryDto(

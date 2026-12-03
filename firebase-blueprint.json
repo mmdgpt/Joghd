@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Private personal profile, preferences, active Jalali month, and budget cap for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID" },
+        "name": { "type": "string", "description": "Display name shown in profile and shared groups" },
+        "email": { "type": "string", "description": "Private Google account email (owner-only)" },
+        "avatarId": { "type": "integer", "description": "Selected owl avatar index (1..9)" },
+        "card": { "type": "string", "description": "Optional 16-digit Iranian bank card number (owner-only)" },
+        "monthlyBudget": { "type": "integer", "description": "Personal monthly budget cap in Tomans" },
+        "pushEnabled": { "type": "boolean", "description": "Reminder preference flag" },
+        "activeMonth": { "type": "string", "description": "Active Jalali month key (YYYY-MM)" },
+        "dismissedReminderIds": { "type": "array", "description": "List of dismissed monthly reminder IDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "avatarId", "card", "monthlyBudget", "pushEnabled", "activeMonth", "dismissedReminderIds", "createdAt", "updatedAt"]
+    },
+    "CategoryDoc": {
+      "title": "CategoryDoc",
+      "description": "Personal spending category with monthly budget and visual tone.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "emoji": { "type": "string" },
+        "tone": { "type": "string" },
+        "monthlyBudget": { "type": "integer" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "emoji", "tone", "monthlyBudget", "createdAt", "updatedAt"]
+    },
+    "ExpenseDoc": {
+      "title": "ExpenseDoc",
+      "description": "Personal expense entry tied to a category and Jalali month.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "integer" },
+        "paymentMethod": { "type": "string" },
+        "expenseType": { "type": "string" },
+        "note": { "type": "string" },
+        "dayOfMonth": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "categoryId", "monthKey", "title", "amount", "paymentMethod", "expenseType", "dayOfMonth", "createdAt", "updatedAt"]
+    },
+    "ActivityDoc": {
+      "title": "ActivityDoc",
+      "description": "Personal timeline activity log entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "icon": { "type": "string" },
+        "summary": { "type": "string" },
+        "detail": { "type": "string" },
+        "financialLabel": { "type": "string" },
+        "status": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "expenseId": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "icon", "summary", "detail", "monthKey", "createdAt"]
+    },
+    "SharedGroupDoc": {
+      "title": "SharedGroupDoc",
+      "description": "Collaborative group for shared monthly income and shared expenses.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "emoji": { "type": "string" },
+        "tone": { "type": "string" },
+        "description": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberNames": { "type": "object" },
+        "memberAvatars": { "type": "object" },
+        "latestMonthKey": { "type": "string" },
+        "latestIncomeTotal": { "type": "integer" },
+        "latestExpenseTotal": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "emoji", "tone", "ownerId", "inviteCode", "memberUids", "memberNames", "memberAvatars", "latestMonthKey", "latestIncomeTotal", "latestExpenseTotal", "createdAt", "updatedAt"]
+    },
+    "GroupInviteDoc": {
+      "title": "GroupInviteDoc",
+      "description": "Invite code resolver mapping a unique invite code to a shared group (get-only, never listable).",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "emoji": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupName", "emoji", "ownerId", "createdAt"]
+    },
+    "GroupMonthLedgerDoc": {
+      "title": "GroupMonthLedgerDoc",
+      "description": "Real-time monthly ledger for a shared group holding shared income entries and shared expense entries.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "incomes": { "type": "object" },
+        "expenses": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "monthKey", "incomes", "expenses", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfileDoc",
+      "description": "Private user profile and preferences (strictly owner-isolated)."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": "CategoryDoc",
+      "description": "Personal expense categories owned by userId."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": "ExpenseDoc",
+      "description": "Personal expenses owned by userId."
+    },
+    "/users/{userId}/activities/{activityId}": {
+      "schema": "ActivityDoc",
+      "description": "Personal activity feed owned by userId."
+    },
+    "/groups/{groupId}": {
+      "schema": "SharedGroupDoc",
+      "description": "Shared budget groups accessible only to members in memberUids (plus verified invite join)."
+    },
+    "/groupInvites/{inviteCode}": {
+      "schema": "GroupInviteDoc",
+      "description": "Non-listable invite code lookup documents used to join shared groups via invite link."
+    },
+    "/groups/{groupId}/months/{monthKey}": {
+      "schema": "GroupMonthLedgerDoc",
+      "description": "Per-month shared incomes and shared expenses ledger accessed via get/snapshots by group members."
+    }
+  }
+}

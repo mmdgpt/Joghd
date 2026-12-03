@@ -1,5 +1,5 @@
 {
-  "name": "جغد | مدیریت مخارج ماهانه",
+  "name": "جغد",
   "description": "اپلیکیشن مدیریت مخارج و بودجه ماهانه با کاراکتر جغد — ثبت سریع هزینه‌ها، دسته‌بندی بودجه، گزارش ماهانه و یادآور قبوض.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
