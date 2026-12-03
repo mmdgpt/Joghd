@@ -62,7 +62,7 @@ import com.example.model.PaymentMethod
 import com.example.model.SharedExpense
 import com.example.model.SharedGroup
 import com.example.model.SharedIncome
-import com.example.model.extractInviteCode
+import com.example.model.normalizeGroupCode
 import com.example.ui.theme.BadBorder
 import com.example.ui.theme.BadRed
 import com.example.ui.theme.BadSoft
@@ -208,7 +208,7 @@ fun GroupFormDialog(
                         .testTag("group_save_button")
                 ) {
                     Text(
-                        text = if (existing == null) "ساخت گروه و دریافت لینک دعوت" else "ذخیره تغییرات",
+                        text = if (existing == null) "ساخت گروه و دریافت کد عضویت" else "ذخیره تغییرات",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -232,11 +232,10 @@ fun JoinGroupDialog(
     var joining by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val extracted = remember(initialInput) { extractInviteCode(initialInput) }
+    val extracted = remember(initialInput) { normalizeGroupCode(initialInput) }
 
-    // Automatically preview when pre-filled via deep link
     LaunchedEffect(initialInput) {
-        val code = extractInviteCode(initialInput)
+        val code = normalizeGroupCode(initialInput)
         if (code != null && preview?.inviteCode != code) {
             searching = true
             errorMsg = null
@@ -244,7 +243,7 @@ fun JoinGroupDialog(
                 .onSuccess { found ->
                     preview = found
                     if (found == null) {
-                        errorMsg = "گروهی با این کد دعوت پیدا نشد."
+                        errorMsg = "گروهی با این کد عضویت پیدا نشد."
                     }
                 }
                 .onFailure {
@@ -279,10 +278,10 @@ fun JoinGroupDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Link, contentDescription = null, tint = Violet, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Filled.Groups, contentDescription = null, tint = Violet, modifier = Modifier.size(22.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "عضویت با لینک یا کد دعوت",
+                            text = "عضویت در گروه با کد",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Ink
@@ -300,7 +299,7 @@ fun JoinGroupDialog(
                 }
 
                 Text(
-                    text = "لینک دعوتی که از اعضای گروه گرفتی (یا کد ۶ کاراکتری گروه) را اینجا وارد کن تا فوراً عضو بشی.",
+                    text = "کد ۶ کاراکتری گروهی که از اعضای گروه گرفتی را اینجا وارد کن تا بلافاصله عضو گروه بشی.",
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
                     color = InkSoft
@@ -309,10 +308,12 @@ fun JoinGroupDialog(
                 JoghdTextField(
                     value = initialInput,
                     onValueChange = {
-                        onInputChange(it)
-                        errorMsg = null
+                        if (it.length <= 12) {
+                            onInputChange(it.uppercase())
+                            errorMsg = null
+                        }
                     },
-                    placeholder = "https://joghd.app/join/ABC123 یا ABC123",
+                    placeholder = "کد گروه (مثلاً JGH4K9)",
                     isLtr = true,
                     trailingIcon = {
                         if (searching) {

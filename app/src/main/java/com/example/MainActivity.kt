@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -46,7 +45,6 @@ import com.example.data.GoogleSignInOutcome
 import com.example.model.ExpenseType
 import com.example.model.GroupMonthLedger
 import com.example.model.TabPage
-import com.example.model.extractInviteCode
 import com.example.ui.components.CategoryFormDialog
 import com.example.ui.components.ExpenseDetailDialog
 import com.example.ui.components.ExpenseFormDialog
@@ -80,16 +78,12 @@ import com.example.viewmodel.WorkspaceUiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    private val pendingInviteCodeFlow = MutableStateFlow<String?>(null)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractInviteFromIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -103,35 +97,15 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             JoghdTheme {
-                JoghdRoot(
-                    activity = this,
-                    pendingInviteCodeFlow = pendingInviteCodeFlow,
-                    onConsumePendingInvite = { pendingInviteCodeFlow.value = null }
-                )
+                JoghdRoot(activity = this)
             }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        extractInviteFromIntent(intent)
-    }
-
-    private fun extractInviteFromIntent(intent: Intent?) {
-        val dataString = intent?.dataString ?: return
-        val code = extractInviteCode(dataString)
-        if (!code.isNullOrBlank()) {
-            pendingInviteCodeFlow.value = code
         }
     }
 }
 
 @Composable
 private fun JoghdRoot(
-    activity: Activity,
-    pendingInviteCodeFlow: MutableStateFlow<String?>,
-    onConsumePendingInvite: () -> Unit
+    activity: Activity
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -143,7 +117,6 @@ private fun JoghdRoot(
 
     val currentUser by GoogleAuthHelper.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-    val pendingInviteCode by pendingInviteCodeFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         // Attempt silent auto sign-in while splash animates
@@ -167,7 +140,6 @@ private fun JoghdRoot(
         AuthScreen(
             isLoading = isSigningIn,
             errorMessage = authError,
-            pendingInviteCode = pendingInviteCode,
             onGoogleSignInClick = {
                 if (isSigningIn) return@AuthScreen
                 isSigningIn = true
@@ -202,8 +174,6 @@ private fun JoghdRoot(
         )
         JoghdAuthenticatedApp(
             viewModel = viewModel,
-            pendingInviteCode = pendingInviteCode,
-            onConsumePendingInvite = onConsumePendingInvite,
             onSignOut = {
                 scope.launch {
                     GoogleAuthHelper.signOut(context)
@@ -216,8 +186,6 @@ private fun JoghdRoot(
 @Composable
 private fun JoghdAuthenticatedApp(
     viewModel: JoghdViewModel,
-    pendingInviteCode: String?,
-    onConsumePendingInvite: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -239,15 +207,6 @@ private fun JoghdAuthenticatedApp(
     val showPushIntro by viewModel.showPushIntro.collectAsStateWithLifecycle()
     val showMonthlyReceipt by viewModel.showMonthlyReceipt.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
-
-    // Open Join Group modal automatically if app was launched via invite link
-    LaunchedEffect(pendingInviteCode, workspaceUiState) {
-        if (!pendingInviteCode.isNullOrBlank() && workspaceUiState is WorkspaceUiState.Ready) {
-            viewModel.selectTab(TabPage.GROUPS)
-            viewModel.openJoinGroupModal(pendingInviteCode)
-            onConsumePendingInvite()
-        }
-    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -485,8 +444,8 @@ private fun JoghdAuthenticatedApp(
                                 onOpenGroup = { viewModel.openGroup(it) },
                                 onCreateGroup = { viewModel.setShowCreateGroup(true) },
                                 onJoinGroup = { viewModel.openJoinGroupModal() },
-                                onCopyInviteLink = { groupName ->
-                                    viewModel.showToast("لینک دعوت گروه «$groupName» کپی شد.")
+                                onCopyGroupCode = { groupName, code ->
+                                    viewModel.showToast("کد عضویت گروه «$groupName» ($code) کپی شد.")
                                 }
                             )
 

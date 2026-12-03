@@ -26,7 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.SharedGroup
-import com.example.model.buildGroupInviteLink
 import com.example.ui.components.OwlAvatar
 import com.example.ui.components.OwlAvatarSize
 import com.example.ui.components.OwlMascotImage
@@ -74,7 +73,7 @@ fun GroupsScreen(
     onOpenGroup: (String) -> Unit,
     onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
-    onCopyInviteLink: (String) -> Unit
+    onCopyGroupCode: (groupName: String, code: String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
 
@@ -109,7 +108,7 @@ fun GroupsScreen(
                 }
             }
 
-            // Action Buttons: Create Group & Join via Invite Link
+            // Action Buttons: Create Group & Join via Group Code
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -142,9 +141,9 @@ fun GroupsScreen(
                             .heightIn(min = 52.dp)
                             .testTag("groups_join_button")
                     ) {
-                        Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("عضویت با لینک", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("عضویت با کد", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
@@ -187,7 +186,7 @@ fun GroupsScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "یه گروه جدید برای خانواده، هم‌اتاقی‌ها یا سفر بساز، لینک دعوتش رو بفرست تا همه درآمد و هزینه‌های مشترک رو لحظه‌ای ببینن.",
+                                text = "یه گروه جدید برای خانواده، هم‌اتاقی‌ها یا سفر بساز، کد ۶ کاراکتری گروه رو به بقیه بده تا عضو بشن و درآمد و مخارج مشترک رو با هم ببینین.",
                                 fontSize = 13.sp,
                                 lineHeight = 22.sp,
                                 color = InkSoft,
@@ -202,10 +201,9 @@ fun GroupsScreen(
                         group = group,
                         isOwner = group.ownerId == currentUserId,
                         onOpen = { onOpenGroup(group.id) },
-                        onCopyInvite = {
-                            val link = buildGroupInviteLink(group.inviteCode)
-                            clipboard.setText(AnnotatedString(link))
-                            onCopyInviteLink(group.name)
+                        onCopyCode = {
+                            clipboard.setText(AnnotatedString(group.inviteCode))
+                            onCopyGroupCode(group.name, group.inviteCode)
                         }
                     )
                 }
@@ -219,7 +217,7 @@ private fun SharedGroupCard(
     group: SharedGroup,
     isOwner: Boolean,
     onOpen: () -> Unit,
-    onCopyInvite: () -> Unit
+    onCopyCode: () -> Unit
 ) {
     val balancePositive = group.latestBalance >= 0L
 
@@ -302,22 +300,23 @@ private fun SharedGroupCard(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(BgPage)
-                        .clickable(onClick = onCopyInvite)
+                        .background(VioletTint)
+                        .clickable(onClick = onCopyCode)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = "کپی لینک دعوت",
+                        contentDescription = "کپی کد گروه",
                         tint = Violet,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "لینک دعوت",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = group.inviteCode,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp,
                         color = Violet
                     )
                 }

@@ -323,33 +323,21 @@ val GROUP_EMOJI_CHOICES = listOf(
     CategoryEmojiChoice("🚗", "ماشین و مسیر", CategoryTone.SKY)
 )
 
-fun buildGroupInviteLink(inviteCode: String): String =
-    "https://joghd.app/join/${inviteCode.uppercase()}"
-
-fun buildGroupDeepLink(inviteCode: String): String =
-    "joghd://join/${inviteCode.uppercase()}"
-
 /**
- * Extracts a normalized 6..12 char uppercase alphanumeric invite code from:
- * - Full HTTPS link: https://joghd.app/join/ABC123
- * - Deep link: joghd://join/ABC123
- * - Pasted share text containing the link or code
- * - Raw code: ABC123
+ * Normalizes a 6..12 char uppercase alphanumeric group invite code (supporting Persian/Arabic digits).
  */
-fun extractInviteCode(rawInput: String): String? {
-    val trimmed = rawInput.trim()
-    if (trimmed.isEmpty()) return null
-
-    val linkRegex = Regex("""(?:https?://joghd\.app/join/|joghd://join/)([A-Za-z0-9]{6,12})""", RegexOption.IGNORE_CASE)
-    linkRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let {
-        return it.uppercase()
+fun normalizeGroupCode(rawInput: String): String? {
+    val sb = StringBuilder(rawInput.length)
+    for (ch in rawInput) {
+        when (ch) {
+            in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+            in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+            in 'a'..'z' -> sb.append(ch.uppercaseChar())
+            in 'A'..'Z', in '0'..'9' -> sb.append(ch)
+        }
     }
-
-    val cleanCode = trimmed.replace(Regex("[^A-Za-z0-9]"), "").uppercase()
-    if (cleanCode.length in 6..12) {
-        return cleanCode
-    }
-    return null
+    val cleanCode = sb.toString()
+    return if (cleanCode.length in 6..12) cleanCode else null
 }
 
 @Serializable

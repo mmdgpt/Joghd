@@ -18,7 +18,7 @@ import com.example.model.SharedIncome
 import com.example.model.TabPage
 import com.example.model.UserProfile
 import com.example.model.WorkspaceState
-import com.example.model.extractInviteCode
+import com.example.model.normalizeGroupCode
 import com.example.util.getCurrentJalaliMonthKey
 import com.example.util.isValidMonthKey
 import com.example.util.nowIsoTimestamp
@@ -558,7 +558,7 @@ class JoghdViewModel(
                     _showCreateGroup.value = false
                     _activeTab.value = TabPage.GROUPS
                     openGroup(created.id)
-                    showToast("گروه «${created.name}» ساخته شد! لینک دعوت آماده اشتراک‌گذاری است.")
+                    showToast("گروه «${created.name}» ساخته شد! کد عضویت: ${created.inviteCode}")
                 }
                 .onFailure {
                     showToast(toUserMessage(it, "ساخت گروه مشترک ناموفق بود."), true)
@@ -567,15 +567,15 @@ class JoghdViewModel(
     }
 
     suspend fun previewInvite(rawInput: String): Result<GroupInvitePreview?> {
-        val code = extractInviteCode(rawInput)
-            ?: return Result.failure(IllegalArgumentException("لینک یا کد دعوت معتبر وارد کن (مثلاً JGH4K9)."))
+        val code = normalizeGroupCode(rawInput)
+            ?: return Result.failure(IllegalArgumentException("کد ۶ کاراکتری گروه را درست وارد کن (مثلاً JGH4K9)."))
         return repo.lookupGroupInvite(code)
     }
 
     suspend fun joinGroupWithCode(rawInput: String): String? {
         val ws = currentWorkspaceOrNull() ?: return "پروفایل کاربری هنوز آماده نیست."
-        val code = extractInviteCode(rawInput)
-            ?: return "لینک یا کد دعوت معتبر نیست. کد ۶ کاراکتری یا لینک کامل دعوت را وارد کن."
+        val code = normalizeGroupCode(rawInput)
+            ?: return "کد عضویت معتبر نیست. لطفاً کد ۶ کاراکتری گروه را وارد کن."
 
         val existingIds = groups.value.map { it.id }.toSet()
         val result = repo.joinGroupByInviteCode(

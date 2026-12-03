@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,7 +68,6 @@ private enum class LegalDoc { TERMS, PRIVACY }
 fun AuthScreen(
     isLoading: Boolean,
     errorMessage: String?,
-    pendingInviteCode: String?,
     onGoogleSignInClick: () -> Unit
 ) {
     var legalDoc by remember { mutableStateOf<LegalDoc?>(null) }
@@ -132,33 +130,6 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
 
-                if (!pendingInviteCode.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(VioletTint)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = null,
-                            tint = Violet,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "دعوت‌نامه گروه مشترک آماده است! بعد از ورود، مستقیم عضو گروه می‌شی.",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Violet,
-                            lineHeight = 19.sp
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Column(
@@ -173,7 +144,7 @@ fun AuthScreen(
                     AuthFeatureRow(
                         icon = Icons.Filled.Groups,
                         title = "گروه‌های مشترک با درآمد و مخارج هم‌زمان",
-                        subtitle = "گروه بساز و با لینک دعوت، خانواده یا دوستانت رو اضافه کن"
+                        subtitle = "گروه بساز و با کد ۶ کاراکتری گروه، خانواده یا دوستانت رو اضافه کن"
                     )
                 }
 
@@ -305,7 +276,7 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = if (doc == LegalDoc.TERMS) {
-                            "جغد یک ابزار آنلاین برای مدیریت بودجه و مخارج ماهانه شخصی و گروهی است. می‌توانید گروه‌های مشترک بسازید و با لینک دعوت، درآمد و هزینه‌ها را با اعضای گروه به‌صورت لحظه‌ای مدیریت کنید."
+                            "جغد یک ابزار آنلاین برای مدیریت بودجه و مخارج ماهانه شخصی و گروهی است. می‌توانید گروه‌های مشترک بسازید و با کد عضویت، درآمد و هزینه‌ها را با اعضای گروه به‌صورت لحظه‌ای مدیریت کنید."
                         } else {
                             "ورود شما از طریق احراز هویت امن گوگل انجام می‌شود. اطلاعات مالی شخصی شما کاملاً خصوصی است و اطلاعات هر گروه مشترک فقط برای اعضای تاییدشده همان گروه قابل مشاهده است."
                         },

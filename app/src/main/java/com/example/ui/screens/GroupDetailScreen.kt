@@ -72,7 +72,6 @@ import com.example.model.PaymentMethod
 import com.example.model.SharedExpense
 import com.example.model.SharedGroup
 import com.example.model.SharedIncome
-import com.example.model.buildGroupInviteLink
 import com.example.ui.components.GroupFormDialog
 import com.example.ui.components.OwlAvatar
 import com.example.ui.components.OwlAvatarSize
@@ -137,7 +136,6 @@ fun GroupDetailScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val isOwner = group.ownerId == currentUserId
-    val inviteLink = remember(group.inviteCode) { buildGroupInviteLink(group.inviteCode) }
 
     var selectedTab by remember { mutableStateOf(GroupDetailTab.EXPENSES) }
     var showEditGroup by remember { mutableStateOf(false) }
@@ -162,18 +160,17 @@ fun GroupDetailScreen(
         }
     }
 
-    val shareInvite: () -> Unit = {
+    val shareGroupCode: () -> Unit = {
         val shareText = buildString {
             append("سلام! به گروه مشترک «${group.name}» در اپلیکیشن جغد دعوت شدی 🦉\n")
-            append("با این لینک وارد گروه شو تا درآمد و مخارج مشترکمون رو با هم مدیریت کنیم:\n")
-            append("$inviteLink\n\n")
-            append("کد دعوت مستقیم: ${group.inviteCode}")
+            append("در بخش «گروه‌ها» گزینه «عضویت با کد» رو بزن و این کد رو وارد کن:\n\n")
+            append("کد عضویت: ${group.inviteCode}")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, shareText)
         }
-        context.startActivity(Intent.createChooser(intent, "ارسال لینک دعوت گروه"))
+        context.startActivity(Intent.createChooser(intent, "ارسال کد عضویت گروه"))
     }
 
     Box(
@@ -438,7 +435,7 @@ fun GroupDetailScreen(
                 }
             }
 
-            // Invite Link Card
+            // Group Code Card (Code-Only Join)
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -455,43 +452,39 @@ fun GroupDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "لینک دعوت به گروه",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Ink
-                            )
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(VioletTint)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = group.inviteCode,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 1.5.sp,
-                                        color = Violet
-                                    )
-                                }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "کد عضویت در گروه",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Ink
+                                )
+                                Text(
+                                    text = "این کد را به بقیه بده تا از بخش «عضویت با کد» وارد گروه شوند",
+                                    fontSize = 11.sp,
+                                    color = InkSoft
+                                )
                             }
                         }
 
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = inviteLink,
-                                fontSize = 12.sp,
-                                color = InkSoft,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(BgPage)
-                                    .padding(horizontal = 12.dp, vertical = 9.dp)
-                            )
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(VioletTint)
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = group.inviteCode,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 5.sp,
+                                    color = Violet,
+                                    modifier = Modifier.testTag("group_invite_code_text")
+                                )
+                            }
                         }
 
                         Row(
@@ -499,33 +492,33 @@ fun GroupDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = shareInvite,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(group.inviteCode))
+                                    onToast("کد عضویت گروه (${group.inviteCode}) کپی شد.", false)
+                                },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Violet),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("group_share_invite_button")
+                                    .testTag("group_copy_invite_button")
                             ) {
-                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("ارسال لینک دعوت", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("کپی کد گروه", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(inviteLink))
-                                    onToast("لینک دعوت گروه کپی شد.", false)
-                                },
+                                onClick = shareGroupCode,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, LineColor),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("group_copy_invite_button")
+                                    .testTag("group_share_invite_button")
                             ) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = Ink, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Share, contentDescription = null, tint = Ink, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("کپی", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                Text("ارسال", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
                             }
                         }
                     }
@@ -871,9 +864,9 @@ fun GroupDetailScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = if (isOwner) {
-                            "با حذف گروه، لینک دعوت غیرفعال می‌شود و گروه برای همه اعضا بسته خواهد شد."
+                            "با حذف گروه، کد عضویت غیرفعال می‌شود و گروه برای همه اعضا بسته خواهد شد."
                         } else {
-                            "پس از خروج، دیگر به درآمد و مخارج این گروه دسترسی نداری مگر دوباره با لینک دعوت عضو شوی."
+                            "پس از خروج، دیگر به درآمد و مخارج این گروه دسترسی نداری مگر دوباره با کد عضویت وارد شوی."
                         },
                         fontSize = 13.sp,
                         lineHeight = 22.sp,

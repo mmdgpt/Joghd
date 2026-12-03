@@ -763,7 +763,7 @@ class FirestoreRepository(context: Context) {
         }
 
         val invite = inviteSnap.toObject(GroupInviteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            ?: throw IllegalArgumentException("لینک یا کد دعوت معتبر نیست یا گروه حذف شده است.")
+            ?: throw IllegalArgumentException("کد عضویت معتبر نیست یا گروه حذف شده است.")
 
         if (invite.groupId in currentGroupIds) {
             return@runCatching invite.groupId to true

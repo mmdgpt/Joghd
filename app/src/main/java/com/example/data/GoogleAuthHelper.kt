@@ -115,14 +115,22 @@ object GoogleAuthHelper {
             } else {
                 GoogleSignInOutcome.Failure("اطلاعات حساب گوگل معتبر نبود.")
             }
-        } catch (_: GetCredentialCancellationException) {
+        } catch (e: GetCredentialCancellationException) {
+            Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
             GoogleSignInOutcome.Cancelled
         } catch (e: NoCredentialException) {
-            Log.w(TAG, "No Google credential available", e)
+            Log.w("Auth", "No Google credential available: ${e.message}", e)
             GoogleSignInOutcome.Failure("حساب گوگل فعالی روی دستگاه پیدا نشد. لطفاً ابتدا حساب گوگل اضافه کن.")
         } catch (e: Exception) {
-            Log.e(TAG, "Google sign-in failed", e)
-            GoogleSignInOutcome.Failure("اتصال به حساب گوگل ناموفق بود. اتصال اینترنتت رو بررسی کن و دوباره تلاش کن.")
+            Log.e("Auth", "Google sign-in failed: ${e.message}", e)
+            val detail = e.localizedMessage?.take(120)
+            GoogleSignInOutcome.Failure(
+                if (!detail.isNullOrBlank()) {
+                    "ورود با گوگل ناموفق بود ($detail). اگر نسخه را از گیت‌هاب نصب کرده‌اید، از مطابقت debug.keystore با پروژه مطمئن شوید."
+                } else {
+                    "اتصال به حساب گوگل ناموفق بود. اتصال اینترنتت رو بررسی کن و دوباره تلاش کن."
+                }
+            )
         }
     }
 
