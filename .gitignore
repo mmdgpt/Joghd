@@ -1,9 +1,10 @@
-node_modules/
+.gradle/
 build/
-dist/
-coverage/
+app/build/
+.idea/
+local.properties
 .DS_Store
 *.log
 .env*
 !.env.example
-data/
+
