@@ -33,11 +33,13 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -62,6 +64,24 @@ class FirestoreRepository(context: Context) {
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+
+    private suspend fun commitBatchResilient(
+        batch: WriteBatch,
+        operation: OperationType,
+        path: String
+    ) {
+        val commitTask = batch.commit()
+        try {
+            // Wait up to 3.5s for server ACK so real rule/auth errors surface immediately.
+            // If offline or slow, Firestore has already durably persisted the write locally
+            // and updated snapshot listeners, and will sync automatically once online.
+            withTimeoutOrNull(3_500L) {
+                commitTask.await()
+            }
+        } catch (e: Exception) {
+            handleFirestoreError(e, operation, path)
+        }
+    }
 
     private fun generateInviteCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -437,11 +457,7 @@ class FirestoreRepository(context: Context) {
         val batch = db.batch()
         batch.set(expensesCol(uid).document(expId), expData)
         batch.set(activitiesCol(uid).document(actId), actData)
-        try {
-            batch.commit().await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-        }
+        commitBatchResilient(batch, OperationType.CREATE, path)
     }
 
     suspend fun updateExpense(
@@ -811,11 +827,7 @@ class FirestoreRepository(context: Context) {
                 )
             )
         }
-        try {
-            batch.commit().await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-        }
+        commitBatchResilient(batch, OperationType.CREATE, path)
     }
 
     // ==================== SHARED GROUPS & INVITE LINKS ====================

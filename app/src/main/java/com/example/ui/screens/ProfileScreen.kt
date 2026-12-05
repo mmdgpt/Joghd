@@ -106,12 +106,14 @@ fun ProfileScreen(
     activeReminderCount: Int = 0,
     smsAutoDetectEnabled: Boolean = false,
     hasSmsPermission: Boolean = false,
+    isIgnoringBatteryOptimizations: Boolean = true,
     pendingSmsCount: Int = 0,
     onSaveProfile: suspend (UserProfile) -> Boolean,
     onOpenReminders: () -> Unit,
     onOpenPushIntro: () -> Unit,
     onToggleSmsAutoDetect: (Boolean) -> Unit = {},
     onOpenTestBankSms: () -> Unit = {},
+    onOpenPermissionsSetup: () -> Unit = {},
     onClearAllData: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String, Boolean) -> Unit
@@ -601,10 +603,22 @@ fun ProfileScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isIgnoringBatteryOptimizations) GoodSoft else WarnSoft
+                            ) {
+                                Text(
+                                    text = if (isIgnoringBatteryOptimizations) "باتری آزاد" else "محدودیت باتری",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isIgnoringBatteryOptimizations) GoodGreen else WarnAmber,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                             if (pendingSmsCount > 0) {
                                 Surface(shape = CircleShape, color = VioletTint) {
                                     Text(
-                                        text = "${toPersianDigits(pendingSmsCount)} تراکنش در انتظار",
+                                        text = "${toPersianDigits(pendingSmsCount)} در انتظار",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Violet,
@@ -612,6 +626,30 @@ fun ProfileScreen(
                                     )
                                 }
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenPermissionsSetup,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, if (isIgnoringBatteryOptimizations && hasSmsPermission) LineColor else WarnAmber.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_permissions_setup_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Notifications,
+                                contentDescription = null,
+                                tint = if (isIgnoringBatteryOptimizations && hasSmsPermission) Violet else WarnAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "بررسی و تنظیم دسترسی‌های پس‌زمینه و باتری",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Ink
+                            )
                         }
 
                         OutlinedButton(

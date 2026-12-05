@@ -789,10 +789,23 @@ class JoghdViewModel(
         paymentMethod: PaymentMethod,
         expenseType: ExpenseType,
         note: String?,
-        onSuccess: () -> Unit
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
     ) {
-        val ws = currentWorkspaceOrNull() ?: return
-        val catName = ws.categories.firstOrNull { it.id == categoryId }?.name ?: "دسته"
+        val ws = currentWorkspaceOrNull()
+        if (ws == null) {
+            val msg = "اطلاعات حساب هنوز آماده نیست؛ چند لحظه صبر کن و دوباره بزن."
+            onError(msg)
+            showToast(msg, true)
+            return
+        }
+        val targetCat = ws.categories.firstOrNull { it.id == categoryId } ?: ws.categories.firstOrNull()
+        if (targetCat == null) {
+            val msg = "ابتدا از صفحه اصلی یک دسته‌بندی هزینه بساز."
+            onError(msg)
+            showToast(msg, true)
+            return
+        }
         val combinedNote = buildString {
             append("پیامک $bankName")
             note?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -803,9 +816,9 @@ class JoghdViewModel(
 
         viewModelScope.launch {
             repo.addExpense(
-                categoryId = categoryId,
-                categoryName = catName,
-                monthKey = getCurrentJalaliMonthKey(),
+                categoryId = targetCat.id,
+                categoryName = targetCat.name,
+                monthKey = ws.activeMonth,
                 title = reason.trim().take(80),
                 amount = amount,
                 paymentMethod = paymentMethod,
@@ -815,10 +828,12 @@ class JoghdViewModel(
             )
                 .onSuccess {
                     onSuccess()
-                    showToast("برداشت $bankName در دسته «$catName» ثبت شد.")
+                    showToast("برداشت $bankName در دسته «${targetCat.name}» ثبت شد.")
                 }
                 .onFailure {
-                    showToast(toUserMessage(it, "ثبت برداشت بانکی ناموفق بود."), true)
+                    val msg = toUserMessage(it, "ثبت برداشت بانکی ناموفق بود.")
+                    onError(msg)
+                    showToast(msg, true)
                 }
         }
     }
@@ -830,10 +845,17 @@ class JoghdViewModel(
         addToMonthlyBudget: Boolean,
         targetGroupId: String?,
         note: String?,
-        onSuccess: () -> Unit
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
     ) {
-        val ws = currentWorkspaceOrNull() ?: return
-        val monthKey = getCurrentJalaliMonthKey()
+        val ws = currentWorkspaceOrNull()
+        if (ws == null) {
+            val msg = "اطلاعات حساب هنوز آماده نیست؛ چند لحظه صبر کن و دوباره بزن."
+            onError(msg)
+            showToast(msg, true)
+            return
+        }
+        val monthKey = ws.activeMonth
         viewModelScope.launch {
             val result = if (!targetGroupId.isNullOrBlank()) {
                 val income = SharedIncome(
@@ -874,7 +896,9 @@ class JoghdViewModel(
                     )
                 }
                 .onFailure {
-                    showToast(toUserMessage(it, "ثبت واریز بانکی ناموفق بود."), true)
+                    val msg = toUserMessage(it, "ثبت واریز بانکی ناموفق بود.")
+                    onError(msg)
+                    showToast(msg, true)
                 }
         }
     }

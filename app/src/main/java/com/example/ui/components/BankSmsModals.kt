@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -108,7 +109,8 @@ fun ClassifyBankSmsDialog(
         amount: Long,
         paymentMethod: PaymentMethod,
         expenseType: ExpenseType,
-        note: String?
+        note: String?,
+        onDone: (error: String?) -> Unit
     ) -> Unit,
     onSaveDeposit: (
         transactionId: String,
@@ -117,7 +119,8 @@ fun ClassifyBankSmsDialog(
         amount: Long,
         addToMonthlyBudget: Boolean,
         targetGroupId: String?,
-        note: String?
+        note: String?,
+        onDone: (error: String?) -> Unit
     ) -> Unit
 ) {
     var txType by remember(transaction.id) { mutableStateOf(transaction.transactionType) }
@@ -134,7 +137,8 @@ fun ClassifyBankSmsDialog(
     var selectedGroupId by remember(transaction.id) { mutableStateOf<String?>(null) }
     var note by remember(transaction.id) { mutableStateOf("") }
     var showRawSms by remember(transaction.id) { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember(transaction.id) { mutableStateOf(false) }
+    var errorMsg by remember(transaction.id) { mutableStateOf<String?>(null) }
 
     val parsedAmount = parseAmountInput(amountText)
     val isWithdrawal = txType == SmsTransactionType.WITHDRAWAL
@@ -569,20 +573,30 @@ fun ClassifyBankSmsDialog(
                 }
 
                 if (errorMsg != null) {
-                    Text(
-                        text = errorMsg!!,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BadRed
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = BadSoft,
+                        border = BorderStroke(1.dp, BadRed.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMsg!!,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BadRed,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
                 }
 
                 // Save Button
                 Button(
+                    enabled = !isSaving,
                     onClick = {
+                        if (isSaving) return@Button
                         val cleanReason = reason.trim()
                         if (cleanReason.isEmpty()) {
-                            errorMsg = "لطفاً علت تراکنش را مشخص کن."
+                            errorMsg = "لطفاً علت تراکنش را بنویس یا یکی از گزینه‌های آماده بالا را انتخاب کن."
                             return@Button
                         }
                         val validAmount = parsedAmount
@@ -591,11 +605,13 @@ fun ClassifyBankSmsDialog(
                             return@Button
                         }
                         if (isWithdrawal) {
-                            val catId = selectedCategoryId
+                            val catId = selectedCategoryId ?: categories.firstOrNull()?.id
                             if (catId.isNullOrBlank()) {
-                                errorMsg = "یک دسته‌بندی برای این هزینه انتخاب کن."
+                                errorMsg = "ابتدا از صفحه اصلی یک دسته‌بندی هزینه بساز و سپس ثبت کن."
                                 return@Button
                             }
+                            errorMsg = null
+                            isSaving = true
                             onSaveWithdrawal(
                                 transaction.id,
                                 catId,
@@ -605,8 +621,15 @@ fun ClassifyBankSmsDialog(
                                 PaymentMethod.CARD,
                                 expenseType,
                                 note.trim().ifEmpty { null }
-                            )
+                            ) { err ->
+                                isSaving = false
+                                if (err != null) {
+                                    errorMsg = err
+                                }
+                            }
                         } else {
+                            errorMsg = null
+                            isSaving = true
                             onSaveDeposit(
                                 transaction.id,
                                 transaction.bankName,
@@ -615,7 +638,12 @@ fun ClassifyBankSmsDialog(
                                 addToMonthlyBudget,
                                 selectedGroupId,
                                 note.trim().ifEmpty { null }
-                            )
+                            ) { err ->
+                                isSaving = false
+                                if (err != null) {
+                                    errorMsg = err
+                                }
+                            }
                         }
                     },
                     shape = RoundedCornerShape(18.dp),
@@ -627,14 +655,29 @@ fun ClassifyBankSmsDialog(
                         .heightIn(min = 52.dp)
                         .testTag("sms_classify_save_button")
                 ) {
-                    Text(
-                        text = if (isWithdrawal) "ثبت برداشت در مخارج" else "ثبت واریز در جغد",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = SurfaceWhite,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "در حال ثبت…",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    } else {
+                        Text(
+                            text = if (isWithdrawal) "ثبت برداشت در مخارج" else "ثبت واریز در جغد",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
 
                 OutlinedButton(
+                    enabled = !isSaving,
                     onClick = { onIgnoreTransaction(transaction.id) },
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, LineColor),

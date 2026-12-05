@@ -51,6 +51,7 @@ import com.example.model.ExpenseType
 import com.example.model.GroupMonthLedger
 import com.example.model.TabPage
 import com.example.notifications.ReminderNotificationManager
+import com.example.sms.BankSmsInboxSync
 import com.example.sms.IranBankSmsParser
 import com.example.sms.PendingBankSmsStore
 import com.example.sms.PendingBankTransaction
@@ -72,6 +73,8 @@ import com.example.ui.screens.CategoryDetailScreen
 import com.example.ui.screens.GroupDetailScreen
 import com.example.ui.screens.GroupsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PermissionsOnboardingPrefs
+import com.example.ui.screens.PermissionsOnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RemindersScreen
 import com.example.ui.screens.SplashScreen
@@ -90,9 +93,11 @@ import com.example.viewmodel.JoghdViewModel
 import com.example.viewmodel.WorkspaceUiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -157,8 +162,88 @@ private fun JoghdRoot(
     val repo = remember(context) { FirestoreRepository(context.applicationContext) }
 
     var showSplash by remember { mutableStateOf(true) }
+    var showInitialPermissions by remember {
+        mutableStateOf(!PermissionsOnboardingPrefs.isCompleted(context))
+    }
+    var showPermissionsRevisit by remember { mutableStateOf(false) }
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+
+    var hasNotificationPerm by remember {
+        mutableStateOf(ReminderNotificationManager.hasNotificationPermission(context))
+    }
+    var hasSmsPerms by remember {
+        mutableStateOf(ReminderNotificationManager.hasAllSmsPermissions(context))
+    }
+    var isIgnoringBattery by remember {
+        mutableStateOf(ReminderNotificationManager.isIgnoringBatteryOptimizations(context))
+    }
+
+    fun refreshAllPermissions() {
+        hasNotificationPerm = ReminderNotificationManager.hasNotificationPermission(context)
+        hasSmsPerms = ReminderNotificationManager.hasAllSmsPermissions(context)
+        isIgnoringBattery = ReminderNotificationManager.isIgnoringBatteryOptimizations(context)
+        if (ReminderNotificationManager.hasSmsReceivePermission(context) &&
+            !PendingBankSmsStore.isEnabled(context) &&
+            (showInitialPermissions || showPermissionsRevisit)
+        ) {
+            PendingBankSmsStore.setEnabled(context, true)
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshAllPermissions()
+    }
+
+    val onboardingSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshAllPermissions()
+    }
+
+    val onboardingNotifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshAllPermissions()
+        if (!granted && !ReminderNotificationManager.hasNotificationPermission(context)) {
+            runCatching {
+                onboardingSettingsLauncher.launch(
+                    ReminderNotificationManager.buildAppNotificationSettingsIntent(context)
+                )
+            }
+        }
+    }
+
+    val onboardingSmsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val receiveGranted = ReminderNotificationManager.hasSmsReceivePermission(context)
+        if (receiveGranted) {
+            PendingBankSmsStore.setEnabled(context, true)
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    BankSmsInboxSync.syncMissedBankSms(context, notifyIfFound = false)
+                }
+            }
+        }
+        refreshAllPermissions()
+    }
+
+    val onboardingBatchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (ReminderNotificationManager.hasSmsReceivePermission(context)) {
+            PendingBankSmsStore.setEnabled(context, true)
+        }
+        refreshAllPermissions()
+        if (!ReminderNotificationManager.isIgnoringBatteryOptimizations(context)) {
+            runCatching {
+                onboardingSettingsLauncher.launch(
+                    ReminderNotificationManager.buildBatteryOptimizationIntent(context)
+                )
+            }
+        }
+    }
 
     val currentUser by GoogleAuthHelper.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
@@ -177,6 +262,86 @@ private fun JoghdRoot(
 
     if (showSplash) {
         SplashScreen()
+        return
+    }
+
+    if (showInitialPermissions || showPermissionsRevisit) {
+        val isRevisit = !showInitialPermissions && showPermissionsRevisit
+        PermissionsOnboardingScreen(
+            hasNotificationPermission = hasNotificationPerm,
+            hasSmsPermissions = hasSmsPerms,
+            isIgnoringBatteryOptimizations = isIgnoringBattery,
+            isRevisitMode = isRevisit,
+            onRequestNotificationPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    onboardingNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    runCatching {
+                        onboardingSettingsLauncher.launch(
+                            ReminderNotificationManager.buildAppNotificationSettingsIntent(context)
+                        )
+                    }
+                }
+            },
+            onRequestSmsPermissions = {
+                onboardingSmsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.RECEIVE_SMS,
+                        Manifest.permission.READ_SMS
+                    )
+                )
+            },
+            onRequestBatteryExemption = {
+                runCatching {
+                    onboardingSettingsLauncher.launch(
+                        ReminderNotificationManager.buildBatteryOptimizationIntent(context)
+                    )
+                }
+            },
+            onRequestNextMissing = {
+                val missingRuntime = buildList {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPerm) {
+                        add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    if (!ReminderNotificationManager.hasSmsReceivePermission(context)) {
+                        add(Manifest.permission.RECEIVE_SMS)
+                    }
+                    if (!ReminderNotificationManager.hasSmsReadPermission(context)) {
+                        add(Manifest.permission.READ_SMS)
+                    }
+                }
+                if (missingRuntime.isNotEmpty()) {
+                    onboardingBatchLauncher.launch(missingRuntime.toTypedArray())
+                } else if (!isIgnoringBattery) {
+                    runCatching {
+                        onboardingSettingsLauncher.launch(
+                            ReminderNotificationManager.buildBatteryOptimizationIntent(context)
+                        )
+                    }
+                } else if (!hasNotificationPerm) {
+                    runCatching {
+                        onboardingSettingsLauncher.launch(
+                            ReminderNotificationManager.buildAppNotificationSettingsIntent(context)
+                        )
+                    }
+                }
+            },
+            onOpenAppSettings = {
+                runCatching {
+                    onboardingSettingsLauncher.launch(
+                        ReminderNotificationManager.buildAppDetailsIntent(context)
+                    )
+                }
+            },
+            onComplete = {
+                PermissionsOnboardingPrefs.markCompleted(context)
+                if (ReminderNotificationManager.hasSmsReceivePermission(context)) {
+                    PendingBankSmsStore.setEnabled(context, true)
+                }
+                showInitialPermissions = false
+                showPermissionsRevisit = false
+            }
+        )
         return
     }
 
@@ -221,6 +386,10 @@ private fun JoghdRoot(
             viewModel = viewModel,
             openRemindersTrigger = openRemindersTrigger,
             pendingSmsIdTrigger = pendingSmsIdTrigger,
+            onOpenPermissionsSetup = {
+                refreshAllPermissions()
+                showPermissionsRevisit = true
+            },
             onSignOut = {
                 scope.launch {
                     ReminderNotificationManager.clearAllScheduled(context)
@@ -236,6 +405,7 @@ private fun JoghdAuthenticatedApp(
     viewModel: JoghdViewModel,
     openRemindersTrigger: MutableStateFlow<Boolean>,
     pendingSmsIdTrigger: MutableStateFlow<String?>,
+    onOpenPermissionsSetup: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -273,11 +443,20 @@ private fun JoghdAuthenticatedApp(
     var hasSmsPermission by remember {
         mutableStateOf(ReminderNotificationManager.hasSmsReceivePermission(context))
     }
+    var isIgnoringBatteryOptimizations by remember {
+        mutableStateOf(ReminderNotificationManager.isIgnoringBatteryOptimizations(context))
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasNotificationPermission = ReminderNotificationManager.hasNotificationPermission(context)
         hasSmsPermission = ReminderNotificationManager.hasSmsReceivePermission(context)
+        isIgnoringBatteryOptimizations = ReminderNotificationManager.isIgnoringBatteryOptimizations(context)
         PendingBankSmsStore.refresh(context)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                BankSmsInboxSync.syncMissedBankSms(context, notifyIfFound = false)
+            }
+        }
     }
 
     LaunchedEffect(pendingOpenReminders) {
@@ -318,6 +497,11 @@ private fun JoghdAuthenticatedApp(
         hasNotificationPermission = ReminderNotificationManager.hasNotificationPermission(context)
         if (hasSmsPermission) {
             PendingBankSmsStore.setEnabled(context, true)
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    BankSmsInboxSync.syncMissedBankSms(context, notifyIfFound = false)
+                }
+            }
             viewModel.showToast("تشخیص خودکار پیامک بانکی فعال شد!")
         } else {
             PendingBankSmsStore.setEnabled(context, false)
@@ -334,6 +518,9 @@ private fun JoghdAuthenticatedApp(
                 if (!ReminderNotificationManager.hasSmsReceivePermission(context)) {
                     add(Manifest.permission.RECEIVE_SMS)
                 }
+                if (!ReminderNotificationManager.hasSmsReadPermission(context)) {
+                    add(Manifest.permission.READ_SMS)
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     !ReminderNotificationManager.hasNotificationPermission(context)
                 ) {
@@ -343,6 +530,11 @@ private fun JoghdAuthenticatedApp(
             if (permsToRequest.isEmpty()) {
                 hasSmsPermission = true
                 PendingBankSmsStore.setEnabled(context, true)
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        BankSmsInboxSync.syncMissedBankSms(context, notifyIfFound = false)
+                    }
+                }
                 viewModel.showToast("تشخیص خودکار پیامک بانکی فعال شد!")
             } else {
                 smsPermissionsLauncher.launch(permsToRequest.toTypedArray())
@@ -634,12 +826,14 @@ private fun JoghdAuthenticatedApp(
                                 activeReminderCount = activeReminderCount,
                                 smsAutoDetectEnabled = smsAutoDetectEnabled,
                                 hasSmsPermission = hasSmsPermission,
+                                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 pendingSmsCount = pendingSmsTransactions.size,
                                 onSaveProfile = viewModel::saveProfile,
                                 onOpenReminders = { viewModel.openRemindersScreen(true) },
                                 onOpenPushIntro = { viewModel.setShowPushIntro(true) },
                                 onToggleSmsAutoDetect = toggleSmsAutoDetect,
                                 onOpenTestBankSms = { showTestBankSms = true },
+                                onOpenPermissionsSetup = onOpenPermissionsSetup,
                                 onClearAllData = viewModel::clearAllData,
                                 onLogout = onSignOut,
                                 onToast = viewModel::showToast
@@ -747,7 +941,7 @@ private fun JoghdAuthenticatedApp(
                             activeClassifySms = null
                             viewModel.showToast("پیامک بانکی نادیده گرفته شد.")
                         },
-                        onSaveWithdrawal = { txId, catId, bankName, reason, amount, payMethod, expType, note ->
+                        onSaveWithdrawal = { txId, catId, bankName, reason, amount, payMethod, expType, note, onDone ->
                             viewModel.recordSmsWithdrawal(
                                 categoryId = catId,
                                 bankName = bankName,
@@ -757,12 +951,16 @@ private fun JoghdAuthenticatedApp(
                                 expenseType = expType,
                                 note = note,
                                 onSuccess = {
+                                    onDone(null)
                                     PendingBankSmsStore.remove(context, txId)
                                     activeClassifySms = null
+                                },
+                                onError = { err ->
+                                    onDone(err)
                                 }
                             )
                         },
-                        onSaveDeposit = { txId, bankName, reason, amount, addBudget, groupId, note ->
+                        onSaveDeposit = { txId, bankName, reason, amount, addBudget, groupId, note, onDone ->
                             viewModel.recordSmsDeposit(
                                 bankName = bankName,
                                 reason = reason,
@@ -771,8 +969,12 @@ private fun JoghdAuthenticatedApp(
                                 targetGroupId = groupId,
                                 note = note,
                                 onSuccess = {
+                                    onDone(null)
                                     PendingBankSmsStore.remove(context, txId)
                                     activeClassifySms = null
+                                },
+                                onError = { err ->
+                                    onDone(err)
                                 }
                             )
                         }
@@ -787,7 +989,7 @@ private fun JoghdAuthenticatedApp(
                             if (parsed == null) {
                                 "این متن به‌عنوان پیامک واریز یا برداشت بانکی شناسایی نشد."
                             } else {
-                                PendingBankSmsStore.enqueue(context, parsed)
+                                PendingBankSmsStore.enqueue(context, parsed, allowHandledDuplicate = true)
                                 val notified = ReminderNotificationManager.showBankSmsNotification(context, parsed)
                                 activeClassifySms = parsed
                                 viewModel.showToast(
