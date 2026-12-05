@@ -42,6 +42,10 @@ service cloud.firestore {
       return val is string && val.size() == 7 && val.matches('^[0-9]{4}-[0-9]{2}$');
     }
 
+    function isValidJalaliDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
     function isValidInviteCode(code) {
       return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
     }
@@ -136,6 +140,33 @@ service cloud.firestore {
         && isValidTimestamp(data.createdAt);
     }
 
+    function isValidReminder(userId, isCreate) {
+      let data = incoming();
+      return data.keys().hasOnly([
+          'ownerId', 'title', 'amount', 'categoryId', 'scheduleType',
+          'dayOfMonth', 'specificDate', 'hour', 'minute', 'enabled',
+          'note', 'lastPaidMonth', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isNonEmptyString(data.title, 80)
+        && data.amount is int && data.amount >= 0 && data.amount <= 1000000000000
+        && isOptionalString(data, 'categoryId', 64)
+        && data.scheduleType in ['monthly', 'specific_date']
+        && data.dayOfMonth is int && data.dayOfMonth >= 1 && data.dayOfMonth <= 31
+        && (data.scheduleType == 'monthly'
+            ? (!('specificDate' in data) || data.specificDate == '' || isValidJalaliDate(data.specificDate))
+            : ('specificDate' in data && isValidJalaliDate(data.specificDate)))
+        && data.hour is int && data.hour >= 0 && data.hour <= 23
+        && data.minute is int && data.minute >= 0 && data.minute <= 59
+        && data.enabled is bool
+        && isOptionalString(data, 'note', 200)
+        && (!('lastPaidMonth' in data) || isValidMonthKey(data.lastPaidMonth))
+        && isValidTimestamp(data.updatedAt)
+        && (isCreate
+            ? isValidTimestamp(data.createdAt)
+            : (data.createdAt == existing().createdAt && data.ownerId == existing().ownerId));
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId);
       allow list: if false;
@@ -161,6 +192,13 @@ service cloud.firestore {
         allow get, list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(activityId) && isValidActivity(userId);
         allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /reminders/{reminderId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(reminderId) && isValidReminder(userId, true);
+        allow update: if isOwner(userId) && isValidReminder(userId, false);
         allow delete: if isOwner(userId);
       }
     }

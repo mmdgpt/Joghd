@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -59,15 +60,20 @@ import com.example.model.CategoryBudgetStatus
 import com.example.model.Expense
 import com.example.model.HomeMoodState
 import com.example.model.MonthSummary
+import com.example.model.PaymentReminder
 import com.example.model.UserProfile
+import com.example.sms.PendingBankTransaction
+import com.example.sms.SmsTransactionType
 import com.example.ui.components.OwlAvatar
 import com.example.ui.components.OwlAvatarSize
 import com.example.ui.components.OwlMascotImage
 import com.example.ui.components.ProgressBarRounded
 import com.example.ui.theme.BadRed
+import com.example.ui.theme.BadSoft
 import com.example.ui.theme.BgPage
 import com.example.ui.theme.DividerSoft
 import com.example.ui.theme.GoodGreen
+import com.example.ui.theme.GoodSoft
 import com.example.ui.theme.Ink
 import com.example.ui.theme.InkBody
 import com.example.ui.theme.InkFaint
@@ -83,6 +89,7 @@ import com.example.ui.theme.VioletTint
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnBar
 import com.example.util.formatRelativePersianDate
+import com.example.util.formatReminderCountdown
 import com.example.util.formatToman
 import com.example.util.getMonthLabel
 import com.example.util.shiftJalaliMonth
@@ -111,9 +118,14 @@ fun HomeScreen(
     activeMonth: String,
     prevMonthRecurringCount: Int,
     showReminder: Boolean,
+    activeReminderCount: Int = 0,
+    nextUpcomingReminder: PaymentReminder? = null,
+    pendingSmsTransactions: List<PendingBankTransaction> = emptyList(),
     onChangeMonth: (String) -> Unit,
     onCopyPrevRecurring: () -> Unit,
     onDismissReminder: () -> Unit,
+    onOpenReminders: () -> Unit,
+    onOpenPendingSms: (PendingBankTransaction) -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenCategory: (String) -> Unit,
     onOpenExpense: (String) -> Unit,
@@ -166,7 +178,44 @@ fun HomeScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(SurfaceWhite)
+                            .clickable(onClick = onOpenReminders)
+                            .testTag("home_reminders_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Notifications,
+                            contentDescription = "یادآورهای پرداخت",
+                            tint = if (activeReminderCount > 0) Violet else InkSoft,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (activeReminderCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Violet),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = toPersianDigits(activeReminderCount.coerceAtMost(9)),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = SurfaceWhite
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     Box(
                         modifier = Modifier
@@ -227,6 +276,189 @@ fun HomeScreen(
                             Text("ماه بعد", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkSoft)
                             Spacer(modifier = Modifier.width(2.dp))
                             Icon(Icons.Filled.ChevronLeft, contentDescription = "ماه بعد", tint = InkSoft, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // Pending Bank SMS Transactions Inbox
+            if (pendingSmsTransactions.isNotEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = SurfaceWhite,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_pending_sms_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(VioletTint),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.AccountBalance,
+                                            contentDescription = null,
+                                            tint = Violet,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "${toPersianDigits(pendingSmsTransactions.size)} تراکنش پیامکی جدید",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Ink
+                                        )
+                                        Text(
+                                            text = "برای مشخص کردن علت و ثبت، لمس کن",
+                                            fontSize = 11.sp,
+                                            color = InkSoft
+                                        )
+                                    }
+                                }
+                            }
+
+                            pendingSmsTransactions.take(4).forEachIndexed { idx, tx ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = DividerSoft, thickness = 1.dp)
+                                }
+                                val isWithdrawal = tx.transactionType == SmsTransactionType.WITHDRAWAL
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 54.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenPendingSms(tx) }
+                                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                                        .testTag("home_pending_sms_item_${tx.id}"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isWithdrawal) BadSoft else GoodSoft
+                                    ) {
+                                        Text(
+                                            text = tx.transactionType.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isWithdrawal) BadRed else GoodGreen,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tx.bankName,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${formatToman(tx.amountToman)} تومان",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isWithdrawal) BadRed else GoodGreen
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VioletTint
+                                    ) {
+                                        Text(
+                                            text = "تعیین علت",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Violet,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Upcoming Scheduled Payment Reminder Strip
+            if (nextUpcomingReminder != null) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = SurfaceWhite,
+                        shadowElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable(onClick = onOpenReminders)
+                            .testTag("home_next_reminder_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(VioletTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.Notifications,
+                                    contentDescription = null,
+                                    tint = Violet,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "یادآور بعدی: ${nextUpcomingReminder.title}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(formatReminderCountdown(nextUpcomingReminder))
+                                        if (nextUpcomingReminder.amount > 0L) {
+                                            append(" · ${formatToman(nextUpcomingReminder.amount)} تومان")
+                                        }
+                                    },
+                                    fontSize = 12.sp,
+                                    color = InkSoft,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "مدیریت",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Violet
+                            )
                         }
                     }
                 }

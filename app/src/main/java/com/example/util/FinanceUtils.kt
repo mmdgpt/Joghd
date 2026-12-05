@@ -9,6 +9,8 @@ import com.example.model.ExpenseType
 import com.example.model.HomeMoodState
 import com.example.model.MonthSummary
 import com.example.model.PaymentMethod
+import com.example.model.PaymentReminder
+import com.example.model.ReminderScheduleType
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -350,6 +352,146 @@ fun getCurrentJalaliDay(date: Date = Date()): Int {
         cal.get(Calendar.DAY_OF_MONTH)
     )
     return jd.coerceIn(1, 31)
+}
+
+fun getCurrentJalaliDate(date: Date = Date()): Triple<Int, Int, Int> {
+    val cal = Calendar.getInstance().apply { time = date }
+    return gregorianToJalali(
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
+    )
+}
+
+fun getJalaliMonthNames(): List<String> = JALALI_MONTH_NAMES
+
+/**
+ * Inverse Kazimierz Borkowski Jalali-to-Gregorian calendar conversion.
+ */
+fun jalaliToGregorian(jy: Int, jm: Int, jd: Int): Triple<Int, Int, Int> {
+    val jYear = jy + 1595
+    var days = -355668 + (365 * jYear) + ((jYear / 33) * 8) + (((jYear % 33) + 3) / 4) + jd +
+        if (jm < 7) (jm - 1) * 31 else ((jm - 7) * 30) + 186
+    var gy = 400 * (days / 146097)
+    days %= 146097
+    if (days > 36524) {
+        gy += 100 * (--days / 36524)
+        days %= 36524
+        if (days >= 365) days++
+    }
+    gy += 4 * (days / 1461)
+    days %= 1461
+    if (days > 365) {
+        gy += (days - 1) / 365
+        days = (days - 1) % 365
+    }
+    var gd = days + 1
+    val isLeap = (gy % 4 == 0 && gy % 100 != 0) || (gy % 400 == 0)
+    val salA = intArrayOf(0, 31, if (isLeap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    var gm = 0
+    while (gm < 13 && gd > salA[gm]) {
+        gd -= salA[gm]
+        gm++
+    }
+    return Triple(gy, gm, gd)
+}
+
+fun daysInJalaliMonth(jy: Int, jm: Int): Int {
+    if (jm in 1..6) return 31
+    if (jm in 7..11) return 30
+    val (gy, gm, gd) = jalaliToGregorian(jy, 12, 30)
+    val check = gregorianToJalali(gy, gm, gd)
+    return if (check == Triple(jy, 12, 30)) 30 else 29
+}
+
+fun formatJalaliDateKey(jy: Int, jm: Int, jd: Int): String =
+    String.format(Locale.US, "%04d-%02d-%02d", jy, jm.coerceIn(1, 12), jd.coerceIn(1, daysInJalaliMonth(jy, jm.coerceIn(1, 12))))
+
+private val JALALI_DATE_REGEX = Regex("^(\\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$")
+
+fun parseJalaliDateKey(dateKey: String?): Triple<Int, Int, Int>? {
+    if (dateKey.isNullOrBlank()) return null
+    val match = JALALI_DATE_REGEX.matchEntire(dateKey.trim()) ?: return null
+    val y = match.groupValues[1].toIntOrNull() ?: return null
+    val m = match.groupValues[2].toIntOrNull() ?: return null
+    val d = match.groupValues[3].toIntOrNull() ?: return null
+    return Triple(y, m, d.coerceIn(1, daysInJalaliMonth(y, m)))
+}
+
+fun formatJalaliDateLabel(dateKey: String?): String {
+    val parsed = parseJalaliDateKey(dateKey) ?: return dateKey.orEmpty()
+    val (y, m, d) = parsed
+    val monthName = JALALI_MONTH_NAMES.getOrElse(m - 1) { "" }
+    return "${toPersianDigits(d)} $monthName ${toPersianDigits(y)}"
+}
+
+fun formatReminderTime(hour: Int, minute: Int): String {
+    val h = String.format(Locale.US, "%02d", hour.coerceIn(0, 23))
+    val m = String.format(Locale.US, "%02d", minute.coerceIn(0, 59))
+    return toPersianDigits("$h:$m")
+}
+
+private fun jalaliDateTimeToMillis(jy: Int, jm: Int, jd: Int, hour: Int, minute: Int): Long {
+    val safeDay = jd.coerceIn(1, daysInJalaliMonth(jy, jm))
+    val (gy, gm, gd) = jalaliToGregorian(jy, jm, safeDay)
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.YEAR, gy)
+        set(Calendar.MONTH, gm - 1)
+        set(Calendar.DAY_OF_MONTH, gd)
+        set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+        set(Calendar.MINUTE, minute.coerceIn(0, 59))
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+/**
+ * Computes the next trigger timestamp (epoch millis) for a PaymentReminder.
+ * Returns null if disabled or if a SPECIFIC_DATE reminder is already in the past.
+ */
+fun computeNextReminderTriggerMillis(
+    reminder: PaymentReminder,
+    nowMillis: Long = System.currentTimeMillis()
+): Long? {
+    if (!reminder.enabled) return null
+    val minFuture = nowMillis + 5_000L
+    return when (reminder.scheduleType) {
+        ReminderScheduleType.SPECIFIC_DATE -> {
+            val (jy, jm, jd) = parseJalaliDateKey(reminder.specificDate) ?: return null
+            val target = jalaliDateTimeToMillis(jy, jm, jd, reminder.hour, reminder.minute)
+            if (target > minFuture) target else null
+        }
+        ReminderScheduleType.MONTHLY -> {
+            val (curY, curM, _) = getCurrentJalaliDate(Date(nowMillis))
+            val thisMonthCandidate = jalaliDateTimeToMillis(curY, curM, reminder.dayOfMonth, reminder.hour, reminder.minute)
+            if (thisMonthCandidate > minFuture) {
+                thisMonthCandidate
+            } else {
+                val nextM = if (curM == 12) 1 else curM + 1
+                val nextY = if (curM == 12) curY + 1 else curY
+                jalaliDateTimeToMillis(nextY, nextM, reminder.dayOfMonth, reminder.hour, reminder.minute)
+            }
+        }
+    }
+}
+
+fun formatReminderCountdown(
+    reminder: PaymentReminder,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
+    if (!reminder.enabled) return "متوقف شده"
+    val nextMillis = computeNextReminderTriggerMillis(reminder, nowMillis)
+        ?: return "زمان سررسید گذشته"
+    val diffMinutes = ((nextMillis - nowMillis) / 60_000L).coerceAtLeast(1L)
+    val diffHours = diffMinutes / 60L
+    val diffDays = diffHours / 24L
+    return when {
+        diffMinutes < 60L -> "${toPersianDigits(diffMinutes)} دقیقه دیگر"
+        diffHours < 24L -> "${toPersianDigits(diffHours)} ساعت دیگر"
+        diffDays == 1L -> "فردا ساعت ${formatReminderTime(reminder.hour, reminder.minute)}"
+        else -> "${toPersianDigits(diffDays)} روز دیگر"
+    }
 }
 
 data class PasswordStrength(

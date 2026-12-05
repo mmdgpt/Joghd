@@ -72,6 +72,28 @@
       },
       "required": ["ownerId", "icon", "summary", "detail", "monthKey", "createdAt"]
     },
+    "PaymentReminderDoc": {
+      "title": "PaymentReminderDoc",
+      "description": "Scheduled payment or recurring fixed expense reminder synced per user and scheduled locally on Android.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "integer" },
+        "categoryId": { "type": "string" },
+        "scheduleType": { "type": "string", "description": "monthly or specific_date" },
+        "dayOfMonth": { "type": "integer" },
+        "specificDate": { "type": "string", "description": "Jalali YYYY-MM-DD when scheduleType is specific_date" },
+        "hour": { "type": "integer" },
+        "minute": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "note": { "type": "string" },
+        "lastPaidMonth": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "amount", "scheduleType", "dayOfMonth", "hour", "minute", "enabled", "createdAt", "updatedAt"]
+    },
     "SharedGroupDoc": {
       "title": "SharedGroupDoc",
       "description": "Collaborative group for shared monthly income and shared expenses.",
@@ -137,6 +159,10 @@
     "/users/{userId}/activities/{activityId}": {
       "schema": "ActivityDoc",
       "description": "Personal activity feed owned by userId."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": "PaymentReminderDoc",
+      "description": "Scheduled monthly or specific-date payment reminders owned by userId."
     },
     "/groups/{groupId}": {
       "schema": "SharedGroupDoc",

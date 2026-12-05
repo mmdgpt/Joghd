@@ -32,9 +32,8 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -89,6 +88,8 @@ import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.Violet
 import com.example.ui.theme.VioletIconAccent
 import com.example.ui.theme.VioletTint
+import com.example.ui.theme.WarnAmber
+import com.example.ui.theme.WarnSoft
 import com.example.util.detectIranBank
 import com.example.util.formatCardNumber
 import com.example.util.formatToman
@@ -102,10 +103,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(
     profile: UserProfile,
+    activeReminderCount: Int = 0,
+    smsAutoDetectEnabled: Boolean = false,
+    hasSmsPermission: Boolean = false,
+    pendingSmsCount: Int = 0,
     onSaveProfile: suspend (UserProfile) -> Boolean,
+    onOpenReminders: () -> Unit,
     onOpenPushIntro: () -> Unit,
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
+    onToggleSmsAutoDetect: (Boolean) -> Unit = {},
+    onOpenTestBankSms: () -> Unit = {},
     onClearAllData: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String, Boolean) -> Unit
@@ -448,6 +454,29 @@ fun ProfileScreen(
                             )
                         }
 
+                        OutlinedButton(
+                            onClick = onOpenReminders,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LineColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_open_reminders_button")
+                        ) {
+                            Icon(Icons.Filled.Notifications, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (activeReminderCount > 0) {
+                                    "مدیریت یادآورهای پرداخت (${toPersianDigits(activeReminderCount)} فعال)"
+                                } else {
+                                    "مدیریت یادآورهای پرداخت و مخارج ثابت"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Ink
+                            )
+                        }
+
                         Text(
                             text = "مشاهده راهنمای یادآورهای جغد",
                             fontSize = 13.sp,
@@ -489,6 +518,118 @@ fun ProfileScreen(
                                 text = if (savingProfile) "در حال ذخیره…" else "ذخیره تغییرات",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Card 3.5: Automatic Bank SMS Detection
+            item {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = SurfaceWhite,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(VioletTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Sms, contentDescription = null, tint = VioletIconAccent)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "تشخیص خودکار پیامک بانکی",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Ink
+                                )
+                                Text(
+                                    text = "شناسایی نام بانک، مبلغ و واریز/برداشت با ارسال اعلان برای تعیین علت",
+                                    fontSize = 12.sp,
+                                    color = InkSoft,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = smsAutoDetectEnabled && hasSmsPermission,
+                                onCheckedChange = onToggleSmsAutoDetect,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = SurfaceWhite,
+                                    checkedTrackColor = Violet,
+                                    uncheckedThumbColor = SurfaceWhite,
+                                    uncheckedTrackColor = InkFaint
+                                ),
+                                modifier = Modifier.testTag("profile_sms_auto_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (smsAutoDetectEnabled && hasSmsPermission) GoodSoft else WarnSoft
+                            ) {
+                                Text(
+                                    text = if (smsAutoDetectEnabled && hasSmsPermission) {
+                                        "دسترسی پیامک فعال"
+                                    } else if (!hasSmsPermission) {
+                                        "نیاز به دسترسی پیامک"
+                                    } else {
+                                        "غیرفعال"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (smsAutoDetectEnabled && hasSmsPermission) GoodGreen else WarnAmber,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                            if (pendingSmsCount > 0) {
+                                Surface(shape = CircleShape, color = VioletTint) {
+                                    Text(
+                                        text = "${toPersianDigits(pendingSmsCount)} تراکنش در انتظار",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Violet,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenTestBankSms,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LineColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_test_bank_sms_button")
+                        ) {
+                            Icon(Icons.Filled.Sms, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "آزمایش شناسایی پیامک بانکی",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Ink
                             )
                         }
                     }
@@ -585,7 +726,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Card 5: Backup, Import, Clear & Logout
+            // Card 5: Account Management (Clear & Logout)
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -597,35 +738,7 @@ fun ProfileScreen(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("پشتیبان‌گیری و حساب کاربری", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
-
-                        OutlinedButton(
-                            onClick = onExportBackup,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, LineColor),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("profile_export_backup_button")
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("ذخیره فایل پشتیبان (JSON)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
-
-                        OutlinedButton(
-                            onClick = onImportBackup,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, LineColor),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("profile_import_backup_button")
-                        ) {
-                            Icon(Icons.Filled.Upload, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("بازیابی از فایل پشتیبان (JSON)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
+                        Text("حساب کاربری", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
 
                         OutlinedButton(
                             onClick = { confirmClear = true },

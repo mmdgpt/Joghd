@@ -3,15 +3,14 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirestoreRepository
-import com.example.model.BackupCategoryDto
-import com.example.model.BackupExpenseDto
-import com.example.model.BackupPayload
 import com.example.model.CategoryTone
 import com.example.model.Expense
 import com.example.model.ExpenseType
 import com.example.model.GroupInvitePreview
 import com.example.model.GroupMonthLedger
 import com.example.model.PaymentMethod
+import com.example.model.PaymentReminder
+import com.example.model.ReminderScheduleType
 import com.example.model.SharedExpense
 import com.example.model.SharedGroup
 import com.example.model.SharedIncome
@@ -19,6 +18,7 @@ import com.example.model.TabPage
 import com.example.model.UserProfile
 import com.example.model.WorkspaceState
 import com.example.model.normalizeGroupCode
+import com.example.util.getCurrentJalaliDay
 import com.example.util.getCurrentJalaliMonthKey
 import com.example.util.isValidMonthKey
 import com.example.util.nowIsoTimestamp
@@ -40,8 +40,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 data class ExpenseModalState(
     val open: Boolean = false,
@@ -65,11 +63,6 @@ class JoghdViewModel(
     private val repo: FirestoreRepository,
     val currentUserId: String
 ) : ViewModel() {
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        prettyPrint = true
-    }
 
     private val _activeTab = MutableStateFlow(TabPage.HOME)
     val activeTab: StateFlow<TabPage> = _activeTab.asStateFlow()
@@ -106,6 +99,9 @@ class JoghdViewModel(
 
     private val _showMonthlyReceipt = MutableStateFlow(false)
     val showMonthlyReceipt: StateFlow<Boolean> = _showMonthlyReceipt.asStateFlow()
+
+    private val _showRemindersScreen = MutableStateFlow(false)
+    val showRemindersScreen: StateFlow<Boolean> = _showRemindersScreen.asStateFlow()
 
     private val _toast = MutableStateFlow<ToastMessage?>(null)
     val toast: StateFlow<ToastMessage?> = _toast.asStateFlow()
@@ -187,6 +183,17 @@ class JoghdViewModel(
             initialValue = emptyList()
         )
 
+    val reminders: StateFlow<List<PaymentReminder>> = repo.observeReminders(currentUserId)
+        .catch { e ->
+            showToast(toUserMessage(e, "بارگذاری یادآورها ناموفق بود."), true)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
     val activeGroupLedger: StateFlow<GroupMonthLedger?> = combine(
         _openGroupId,
         _groupActiveMonth
@@ -224,6 +231,11 @@ class JoghdViewModel(
         _activeTab.value = tab
         _openCategoryId.value = null
         _openGroupId.value = null
+        _showRemindersScreen.value = false
+    }
+
+    fun openRemindersScreen(show: Boolean) {
+        _showRemindersScreen.value = show
     }
 
     fun openCategory(categoryId: String?) {
@@ -465,58 +477,6 @@ class JoghdViewModel(
         )
     }
 
-    fun buildExportBackupJson(): String? {
-        val ws = currentWorkspaceOrNull() ?: return null
-        val payload = BackupPayload(
-            exportedAt = nowIsoTimestamp(),
-            monthlyBudget = ws.profile.monthlyBudget,
-            categories = ws.categories.map {
-                BackupCategoryDto(
-                    id = it.id,
-                    name = it.name,
-                    emoji = it.emoji,
-                    tone = it.tone.wireKey,
-                    monthlyBudget = it.monthlyBudget,
-                    description = it.description,
-                    createdAt = it.createdAt
-                )
-            },
-            expenses = ws.expenses.map {
-                BackupExpenseDto(
-                    id = it.id,
-                    categoryId = it.categoryId,
-                    monthKey = it.monthKey,
-                    title = it.title,
-                    amount = it.amount,
-                    paymentMethod = it.paymentMethod.wireKey,
-                    expenseType = it.expenseType.wireKey,
-                    dayOfMonth = it.dayOfMonth,
-                    note = it.note,
-                    createdAt = it.createdAt
-                )
-            }
-        )
-        return json.encodeToString(payload)
-    }
-
-    fun importBackupJson(rawJson: String) {
-        val ws = currentWorkspaceOrNull() ?: return
-        viewModelScope.launch {
-            try {
-                val payload = json.decodeFromString<BackupPayload>(rawJson)
-                if (payload.categories.isEmpty()) {
-                    showToast("فایل پشتیبان معتبر نیست یا دسته‌ای در آن ثبت نشده.", true)
-                    return@launch
-                }
-                repo.importBackup(payload, ws.activeMonth)
-                    .onSuccess { showToast("پشتیبان با موفقیت بازیابی و همگام‌سازی شد.") }
-                    .onFailure { showToast(toUserMessage(it, "بازیابی فایل پشتیبان ناموفق بود."), true) }
-            } catch (_: Exception) {
-                showToast("فرمت فایل پشتیبان معتبر نیست.", true)
-            }
-        }
-    }
-
     fun clearAllData() {
         val ws = currentWorkspaceOrNull() ?: return
         viewModelScope.launch {
@@ -717,6 +677,205 @@ class JoghdViewModel(
             repo.deleteSharedExpense(groupId, monthKey, expenseId)
                 .onSuccess { showToast("هزینه مشترک حذف شد.") }
                 .onFailure { showToast(toUserMessage(it, "حذف هزینه مشترک ناموفق بود."), true) }
+        }
+    }
+
+    // ==================== SCHEDULED PAYMENT REMINDERS ====================
+
+    fun saveReminder(
+        existingId: String?,
+        title: String,
+        amount: Long,
+        categoryId: String?,
+        scheduleType: ReminderScheduleType,
+        dayOfMonth: Int,
+        specificDate: String?,
+        hour: Int,
+        minute: Int,
+        enabled: Boolean,
+        note: String?
+    ) {
+        viewModelScope.launch {
+            val result = if (existingId != null) {
+                repo.updateReminder(
+                    reminderId = existingId,
+                    title = title,
+                    amount = amount,
+                    categoryId = categoryId,
+                    scheduleType = scheduleType,
+                    dayOfMonth = dayOfMonth,
+                    specificDate = specificDate,
+                    hour = hour,
+                    minute = minute,
+                    enabled = enabled,
+                    note = note
+                )
+            } else {
+                repo.addReminder(
+                    title = title,
+                    amount = amount,
+                    categoryId = categoryId,
+                    scheduleType = scheduleType,
+                    dayOfMonth = dayOfMonth,
+                    specificDate = specificDate,
+                    hour = hour,
+                    minute = minute,
+                    note = note
+                )
+            }
+            result
+                .onSuccess {
+                    showToast(if (existingId != null) "یادآور ویرایش و زمان‌بندی شد." else "یادآور پرداخت زمان‌بندی شد.")
+                }
+                .onFailure {
+                    showToast(toUserMessage(it, "ذخیره یادآور ناموفق بود."), true)
+                }
+        }
+    }
+
+    fun toggleReminderEnabled(reminderId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            repo.toggleReminderEnabled(reminderId, enabled)
+                .onSuccess {
+                    showToast(if (enabled) "یادآور فعال شد." else "یادآور متوقف شد.")
+                }
+                .onFailure {
+                    showToast(toUserMessage(it, "تغییر وضعیت یادآور ناموفق بود."), true)
+                }
+        }
+    }
+
+    fun markReminderPaid(reminder: PaymentReminder, logAsExpense: Boolean) {
+        val ws = currentWorkspaceOrNull() ?: return
+        val currentMonth = getCurrentJalaliMonthKey()
+        val chosenCat = ws.categories.firstOrNull { it.id == reminder.categoryId }
+            ?: ws.categories.firstOrNull()
+        viewModelScope.launch {
+            repo.markReminderPaid(
+                reminder = reminder,
+                monthKey = currentMonth,
+                logAsExpense = logAsExpense,
+                targetCategoryId = chosenCat?.id,
+                targetCategoryName = chosenCat?.name
+            )
+                .onSuccess {
+                    if (logAsExpense && reminder.amount > 0L && chosenCat != null) {
+                        showToast("پرداخت «${reminder.title}» ثبت شد و به خرج‌های ماه اضافه شد.")
+                    } else {
+                        showToast("پرداخت «${reminder.title}» برای این ماه ثبت شد.")
+                    }
+                }
+                .onFailure {
+                    showToast(toUserMessage(it, "ثبت وضعیت پرداخت ناموفق بود."), true)
+                }
+        }
+    }
+
+    fun deleteReminder(reminderId: String) {
+        viewModelScope.launch {
+            repo.deleteReminder(reminderId)
+                .onSuccess { showToast("یادآور حذف شد.") }
+                .onFailure { showToast(toUserMessage(it, "حذف یادآور ناموفق بود."), true) }
+        }
+    }
+
+    // ==================== BANK SMS CLASSIFICATION ACTIONS ====================
+
+    fun recordSmsWithdrawal(
+        categoryId: String,
+        bankName: String,
+        reason: String,
+        amount: Long,
+        paymentMethod: PaymentMethod,
+        expenseType: ExpenseType,
+        note: String?,
+        onSuccess: () -> Unit
+    ) {
+        val ws = currentWorkspaceOrNull() ?: return
+        val catName = ws.categories.firstOrNull { it.id == categoryId }?.name ?: "دسته"
+        val combinedNote = buildString {
+            append("پیامک $bankName")
+            note?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                append(" · ")
+                append(it)
+            }
+        }.take(240)
+
+        viewModelScope.launch {
+            repo.addExpense(
+                categoryId = categoryId,
+                categoryName = catName,
+                monthKey = getCurrentJalaliMonthKey(),
+                title = reason.trim().take(80),
+                amount = amount,
+                paymentMethod = paymentMethod,
+                expenseType = expenseType,
+                dayOfMonth = getCurrentJalaliDay(),
+                note = combinedNote
+            )
+                .onSuccess {
+                    onSuccess()
+                    showToast("برداشت $bankName در دسته «$catName» ثبت شد.")
+                }
+                .onFailure {
+                    showToast(toUserMessage(it, "ثبت برداشت بانکی ناموفق بود."), true)
+                }
+        }
+    }
+
+    fun recordSmsDeposit(
+        bankName: String,
+        reason: String,
+        amount: Long,
+        addToMonthlyBudget: Boolean,
+        targetGroupId: String?,
+        note: String?,
+        onSuccess: () -> Unit
+    ) {
+        val ws = currentWorkspaceOrNull() ?: return
+        val monthKey = getCurrentJalaliMonthKey()
+        viewModelScope.launch {
+            val result = if (!targetGroupId.isNullOrBlank()) {
+                val income = SharedIncome(
+                    id = "",
+                    title = reason.trim().take(80),
+                    amount = amount,
+                    addedByUid = currentUserId,
+                    addedByName = ws.profile.name,
+                    dayOfMonth = getCurrentJalaliDay(),
+                    note = buildString {
+                        append("واریز پیامکی $bankName")
+                        note?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                            append(" · ")
+                            append(it)
+                        }
+                    }.take(240),
+                    createdAtMillis = System.currentTimeMillis()
+                )
+                repo.saveSharedIncome(targetGroupId, monthKey, income)
+            } else {
+                repo.recordBankDeposit(
+                    bankName = bankName,
+                    reason = reason,
+                    amount = amount,
+                    monthKey = monthKey,
+                    addToMonthlyBudget = addToMonthlyBudget,
+                    currentMonthlyBudget = ws.profile.monthlyBudget,
+                    note = note
+                )
+            }
+            result
+                .onSuccess {
+                    onSuccess()
+                    showToast(
+                        if (!targetGroupId.isNullOrBlank()) "واریز $bankName به‌عنوان درآمد مشترک ثبت شد."
+                        else if (addToMonthlyBudget) "واریز $bankName ثبت شد و به سقف بودجه اضافه شد."
+                        else "واریز $bankName در تاریخچه فعالیت‌ها ثبت شد."
+                    )
+                }
+                .onFailure {
+                    showToast(toUserMessage(it, "ثبت واریز بانکی ناموفق بود."), true)
+                }
         }
     }
 }

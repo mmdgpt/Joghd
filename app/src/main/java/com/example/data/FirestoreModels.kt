@@ -11,6 +11,8 @@ import com.example.model.ExpenseType
 import com.example.model.GroupInvitePreview
 import com.example.model.GroupMonthLedger
 import com.example.model.PaymentMethod
+import com.example.model.PaymentReminder
+import com.example.model.ReminderScheduleType
 import com.example.model.SharedExpense
 import com.example.model.SharedGroup
 import com.example.model.SharedIncome
@@ -137,6 +139,42 @@ data class ActivityDoc(
         categoryId = categoryId,
         expenseId = expenseId,
         monthKey = monthKey,
+        createdAt = createdAt.toIsoString()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PaymentReminderDoc(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val title: String = "",
+    val amount: Long = 0L,
+    val categoryId: String? = null,
+    val scheduleType: String = "monthly",
+    val dayOfMonth: Int = 1,
+    val specificDate: String? = null,
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val enabled: Boolean = true,
+    val note: String? = null,
+    val lastPaidMonth: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toDomain(): PaymentReminder = PaymentReminder(
+        id = id,
+        title = title,
+        amount = amount.coerceAtLeast(0L),
+        categoryId = categoryId?.takeIf { it.isNotBlank() },
+        scheduleType = ReminderScheduleType.fromWire(scheduleType),
+        dayOfMonth = dayOfMonth.coerceIn(1, 31),
+        specificDate = specificDate?.takeIf { it.isNotBlank() },
+        hour = hour.coerceIn(0, 23),
+        minute = minute.coerceIn(0, 59),
+        enabled = enabled,
+        note = note?.takeIf { it.isNotBlank() },
+        lastPaidMonth = lastPaidMonth?.takeIf { it.isNotBlank() },
         createdAt = createdAt.toIsoString()
     )
 }

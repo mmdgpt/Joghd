@@ -1,6 +1,9 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -45,7 +50,12 @@ import com.example.data.GoogleSignInOutcome
 import com.example.model.ExpenseType
 import com.example.model.GroupMonthLedger
 import com.example.model.TabPage
+import com.example.notifications.ReminderNotificationManager
+import com.example.sms.IranBankSmsParser
+import com.example.sms.PendingBankSmsStore
+import com.example.sms.PendingBankTransaction
 import com.example.ui.components.CategoryFormDialog
+import com.example.ui.components.ClassifyBankSmsDialog
 import com.example.ui.components.ExpenseDetailDialog
 import com.example.ui.components.ExpenseFormDialog
 import com.example.ui.components.GroupFormDialog
@@ -53,6 +63,7 @@ import com.example.ui.components.JoghdBottomNav
 import com.example.ui.components.JoinGroupDialog
 import com.example.ui.components.MonthlyReceiptDialog
 import com.example.ui.components.PushIntroDialog
+import com.example.ui.components.TestBankSmsDialog
 import com.example.ui.components.ToastBanner
 import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AuthScreen
@@ -62,6 +73,7 @@ import com.example.ui.screens.GroupDetailScreen
 import com.example.ui.screens.GroupsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.RemindersScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.BadRed
 import com.example.ui.theme.BgPage
@@ -71,6 +83,7 @@ import com.example.ui.theme.JoghdTheme
 import com.example.ui.theme.Violet
 import com.example.util.computeCategorySummary
 import com.example.util.computeMonthSummary
+import com.example.util.computeNextReminderTriggerMillis
 import com.example.util.parseIsoTimestampMillis
 import com.example.util.shiftJalaliMonth
 import com.example.viewmodel.JoghdViewModel
@@ -78,12 +91,20 @@ import com.example.viewmodel.WorkspaceUiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    private val openRemindersTrigger = MutableStateFlow(false)
+    private val pendingSmsIdTrigger = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        ReminderNotificationManager.ensureChannel(applicationContext)
+        PendingBankSmsStore.refresh(applicationContext)
+        handleIncomingIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -97,15 +118,39 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             JoghdTheme {
-                JoghdRoot(activity = this)
+                JoghdRoot(
+                    activity = this,
+                    openRemindersTrigger = openRemindersTrigger,
+                    pendingSmsIdTrigger = pendingSmsIdTrigger
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(ReminderNotificationManager.EXTRA_OPEN_REMINDERS, false)) {
+            openRemindersTrigger.value = true
+        }
+        val smsId = intent.getStringExtra(ReminderNotificationManager.EXTRA_PENDING_SMS_ID)
+        if (!smsId.isNullOrBlank()) {
+            PendingBankSmsStore.refresh(applicationContext)
+            pendingSmsIdTrigger.value = smsId
         }
     }
 }
 
 @Composable
 private fun JoghdRoot(
-    activity: Activity
+    activity: Activity,
+    openRemindersTrigger: MutableStateFlow<Boolean>,
+    pendingSmsIdTrigger: MutableStateFlow<String?>
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -174,8 +219,11 @@ private fun JoghdRoot(
         )
         JoghdAuthenticatedApp(
             viewModel = viewModel,
+            openRemindersTrigger = openRemindersTrigger,
+            pendingSmsIdTrigger = pendingSmsIdTrigger,
             onSignOut = {
                 scope.launch {
+                    ReminderNotificationManager.clearAllScheduled(context)
                     GoogleAuthHelper.signOut(context)
                 }
             }
@@ -186,6 +234,8 @@ private fun JoghdRoot(
 @Composable
 private fun JoghdAuthenticatedApp(
     viewModel: JoghdViewModel,
+    openRemindersTrigger: MutableStateFlow<Boolean>,
+    pendingSmsIdTrigger: MutableStateFlow<String?>,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -193,6 +243,8 @@ private fun JoghdAuthenticatedApp(
 
     val workspaceUiState by viewModel.workspaceUiState.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val showRemindersScreen by viewModel.showRemindersScreen.collectAsStateWithLifecycle()
     val activeGroupLedger by viewModel.activeGroupLedger.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val openCategoryId by viewModel.openCategoryId.collectAsStateWithLifecycle()
@@ -207,37 +259,105 @@ private fun JoghdAuthenticatedApp(
     val showPushIntro by viewModel.showPushIntro.collectAsStateWithLifecycle()
     val showMonthlyReceipt by viewModel.showMonthlyReceipt.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
+    val pendingOpenReminders by openRemindersTrigger.collectAsStateWithLifecycle()
+    val pendingSmsId by pendingSmsIdTrigger.collectAsStateWithLifecycle()
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val jsonText = viewModel.buildExportBackupJson() ?: return@rememberLauncherForActivityResult
-        try {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(jsonText.toByteArray(Charsets.UTF_8))
-            }
-            viewModel.showToast("فایل پشتیبان ذخیره شد.")
-        } catch (_: Exception) {
-            viewModel.showToast("خطا در ذخیره فایل پشتیبان.", true)
+    val pendingSmsTransactions by PendingBankSmsStore.pendingTransactions.collectAsStateWithLifecycle()
+    val smsAutoDetectEnabled by PendingBankSmsStore.autoDetectEnabled.collectAsStateWithLifecycle()
+    var activeClassifySms by remember { mutableStateOf<PendingBankTransaction?>(null) }
+    var showTestBankSms by remember { mutableStateOf(false) }
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(ReminderNotificationManager.hasNotificationPermission(context))
+    }
+    var hasSmsPermission by remember {
+        mutableStateOf(ReminderNotificationManager.hasSmsReceivePermission(context))
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasNotificationPermission = ReminderNotificationManager.hasNotificationPermission(context)
+        hasSmsPermission = ReminderNotificationManager.hasSmsReceivePermission(context)
+        PendingBankSmsStore.refresh(context)
+    }
+
+    LaunchedEffect(pendingOpenReminders) {
+        if (pendingOpenReminders) {
+            viewModel.openRemindersScreen(true)
+            openRemindersTrigger.value = false
         }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        try {
-            val content = context.contentResolver.openInputStream(uri)?.use { input ->
-                input.bufferedReader(Charsets.UTF_8).readText()
+    LaunchedEffect(pendingSmsId) {
+        val targetId = pendingSmsId
+        if (!targetId.isNullOrBlank()) {
+            val found = PendingBankSmsStore.getById(context, targetId)
+                ?: PendingBankSmsStore.pendingTransactions.value.firstOrNull()
+            if (found != null) {
+                activeClassifySms = found
             }
-            if (content != null) {
-                viewModel.importBackupJson(content)
+            pendingSmsIdTrigger.value = null
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || ReminderNotificationManager.hasNotificationPermission(context)
+        if (hasNotificationPermission) {
+            viewModel.showToast("دسترسی اعلان‌ها فعال شد!")
+        } else {
+            viewModel.showToast("اجازه ارسال اعلان رد شد. از تنظیمات گوشی می‌توانی فعالش کنی.", true)
+        }
+    }
+
+    val smsPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasSmsPermission = (results[Manifest.permission.RECEIVE_SMS] == true) ||
+            ReminderNotificationManager.hasSmsReceivePermission(context)
+        hasNotificationPermission = ReminderNotificationManager.hasNotificationPermission(context)
+        if (hasSmsPermission) {
+            PendingBankSmsStore.setEnabled(context, true)
+            viewModel.showToast("تشخیص خودکار پیامک بانکی فعال شد!")
+        } else {
+            PendingBankSmsStore.setEnabled(context, false)
+            viewModel.showToast("دسترسی خواندن پیامک دریافتی رد شد.", true)
+        }
+    }
+
+    val toggleSmsAutoDetect: (Boolean) -> Unit = { enable ->
+        if (!enable) {
+            PendingBankSmsStore.setEnabled(context, false)
+            viewModel.showToast("تشخیص خودکار پیامک بانکی غیرفعال شد.")
+        } else {
+            val permsToRequest = buildList {
+                if (!ReminderNotificationManager.hasSmsReceivePermission(context)) {
+                    add(Manifest.permission.RECEIVE_SMS)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ReminderNotificationManager.hasNotificationPermission(context)
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            if (permsToRequest.isEmpty()) {
+                hasSmsPermission = true
+                PendingBankSmsStore.setEnabled(context, true)
+                viewModel.showToast("تشخیص خودکار پیامک بانکی فعال شد!")
             } else {
-                viewModel.showToast("خواندن فایل پشتیبان ناموفق بود.", true)
+                smsPermissionsLauncher.launch(permsToRequest.toTypedArray())
             }
-        } catch (_: Exception) {
-            viewModel.showToast("خواندن فایل پشتیبان ناموفق بود.", true)
+        }
+    }
+
+    val requestNotificationPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            hasNotificationPermission = ReminderNotificationManager.hasNotificationPermission(context)
+            if (!hasNotificationPermission) {
+                viewModel.showToast("اعلان برنامه از تنظیمات سیستم غیرفعال شده است.", true)
+            }
         }
     }
 
@@ -354,12 +474,51 @@ private fun JoghdAuthenticatedApp(
             val showReminder = reminderId !in currentWorkspace.dismissedReminderIds &&
                 currentWorkspace.categories.isNotEmpty()
 
+            val activeReminderCount = remember(reminders) {
+                reminders.count { it.enabled }
+            }
+            val nextUpcomingReminder = remember(reminders) {
+                reminders
+                    .filter { it.enabled }
+                    .mapNotNull { r -> computeNextReminderTriggerMillis(r)?.let { t -> r to t } }
+                    .minByOrNull { it.second }
+                    ?.first
+            }
+
+            // Keep device AlarmManager alarms in sync with Firestore reminders and push preference
+            LaunchedEffect(reminders, currentWorkspace.profile.pushEnabled) {
+                ReminderNotificationManager.syncAllReminders(
+                    context = context.applicationContext,
+                    reminders = reminders,
+                    pushEnabled = currentWorkspace.profile.pushEnabled
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(BgPage)
             ) {
                 when {
+                    showRemindersScreen -> {
+                        RemindersScreen(
+                            reminders = reminders,
+                            categories = currentWorkspace.categories,
+                            pushEnabled = currentWorkspace.profile.pushEnabled,
+                            hasNotificationPermission = hasNotificationPermission,
+                            onBack = { viewModel.openRemindersScreen(false) },
+                            onRequestPermission = requestNotificationPermission,
+                            onEnablePushGlobal = {
+                                scope.launch {
+                                    viewModel.saveProfile(currentWorkspace.profile.copy(pushEnabled = true))
+                                }
+                            },
+                            onSaveReminder = viewModel::saveReminder,
+                            onToggleEnabled = viewModel::toggleReminderEnabled,
+                            onMarkPaid = viewModel::markReminderPaid,
+                            onDeleteReminder = viewModel::deleteReminder
+                        )
+                    }
                     openGroup != null -> {
                         val ledger = activeGroupLedger ?: GroupMonthLedger(
                             groupId = openGroup.id,
@@ -426,9 +585,14 @@ private fun JoghdAuthenticatedApp(
                                 activeMonth = currentWorkspace.activeMonth,
                                 prevMonthRecurringCount = prevMonthRecurringCount,
                                 showReminder = showReminder,
+                                activeReminderCount = activeReminderCount,
+                                nextUpcomingReminder = nextUpcomingReminder,
+                                pendingSmsTransactions = pendingSmsTransactions,
                                 onChangeMonth = viewModel::changeMonth,
                                 onCopyPrevRecurring = viewModel::copyPrevMonthRecurring,
                                 onDismissReminder = { viewModel.dismissReminder(reminderId) },
+                                onOpenReminders = { viewModel.openRemindersScreen(true) },
+                                onOpenPendingSms = { activeClassifySms = it },
                                 onOpenProfile = { viewModel.selectTab(TabPage.PROFILE) },
                                 onOpenCategory = { viewModel.openCategory(it) },
                                 onOpenExpense = { viewModel.openExpenseDetail(it) },
@@ -467,14 +631,15 @@ private fun JoghdAuthenticatedApp(
 
                             TabPage.PROFILE -> ProfileScreen(
                                 profile = currentWorkspace.profile,
+                                activeReminderCount = activeReminderCount,
+                                smsAutoDetectEnabled = smsAutoDetectEnabled,
+                                hasSmsPermission = hasSmsPermission,
+                                pendingSmsCount = pendingSmsTransactions.size,
                                 onSaveProfile = viewModel::saveProfile,
+                                onOpenReminders = { viewModel.openRemindersScreen(true) },
                                 onOpenPushIntro = { viewModel.setShowPushIntro(true) },
-                                onExportBackup = {
-                                    exportLauncher.launch("joghd-backup-${currentWorkspace.activeMonth}.json")
-                                },
-                                onImportBackup = {
-                                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                },
+                                onToggleSmsAutoDetect = toggleSmsAutoDetect,
+                                onOpenTestBankSms = { showTestBankSms = true },
                                 onClearAllData = viewModel::clearAllData,
                                 onLogout = onSignOut,
                                 onToast = viewModel::showToast
@@ -548,9 +713,13 @@ private fun JoghdAuthenticatedApp(
                 if (showPushIntro) {
                     PushIntroDialog(
                         onEnable = {
+                            if (!hasNotificationPermission) {
+                                requestNotificationPermission()
+                            }
                             scope.launch {
                                 viewModel.saveProfile(currentWorkspace.profile.copy(pushEnabled = true))
                                 viewModel.setShowPushIntro(false)
+                                viewModel.openRemindersScreen(true)
                             }
                         },
                         onSkip = { viewModel.setShowPushIntro(false) }
@@ -566,12 +735,79 @@ private fun JoghdAuthenticatedApp(
                     )
                 }
 
+                val classifyTarget = activeClassifySms
+                if (classifyTarget != null) {
+                    ClassifyBankSmsDialog(
+                        transaction = classifyTarget,
+                        categories = currentWorkspace.categories,
+                        groups = groups,
+                        onDismiss = { activeClassifySms = null },
+                        onIgnoreTransaction = { txId ->
+                            PendingBankSmsStore.remove(context, txId)
+                            activeClassifySms = null
+                            viewModel.showToast("پیامک بانکی نادیده گرفته شد.")
+                        },
+                        onSaveWithdrawal = { txId, catId, bankName, reason, amount, payMethod, expType, note ->
+                            viewModel.recordSmsWithdrawal(
+                                categoryId = catId,
+                                bankName = bankName,
+                                reason = reason,
+                                amount = amount,
+                                paymentMethod = payMethod,
+                                expenseType = expType,
+                                note = note,
+                                onSuccess = {
+                                    PendingBankSmsStore.remove(context, txId)
+                                    activeClassifySms = null
+                                }
+                            )
+                        },
+                        onSaveDeposit = { txId, bankName, reason, amount, addBudget, groupId, note ->
+                            viewModel.recordSmsDeposit(
+                                bankName = bankName,
+                                reason = reason,
+                                amount = amount,
+                                addToMonthlyBudget = addBudget,
+                                targetGroupId = groupId,
+                                note = note,
+                                onSuccess = {
+                                    PendingBankSmsStore.remove(context, txId)
+                                    activeClassifySms = null
+                                }
+                            )
+                        }
+                    )
+                }
+
+                if (showTestBankSms) {
+                    TestBankSmsDialog(
+                        onClose = { showTestBankSms = false },
+                        onParseAndTrigger = { sender, body ->
+                            val parsed = IranBankSmsParser.parse(sender, body)
+                            if (parsed == null) {
+                                "این متن به‌عنوان پیامک واریز یا برداشت بانکی شناسایی نشد."
+                            } else {
+                                PendingBankSmsStore.enqueue(context, parsed)
+                                val notified = ReminderNotificationManager.showBankSmsNotification(context, parsed)
+                                activeClassifySms = parsed
+                                viewModel.showToast(
+                                    if (notified) "پیامک شناسایی شد و اعلان آن ارسال شد!"
+                                    else "پیامک شناسایی شد! (برای نمایش اعلان، دسترسی اعلان گوشی را فعال کن)"
+                                )
+                                null
+                            }
+                        }
+                    )
+                }
+
                 ToastBanner(
                     toast = toast,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = if (openCategory == null && openGroup == null) 96.dp else 28.dp)
+                        .padding(
+                            bottom = if (openCategory == null && openGroup == null && !showRemindersScreen) 96.dp else 28.dp
+                        )
                 )
             }
         }

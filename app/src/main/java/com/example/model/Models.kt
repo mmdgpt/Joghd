@@ -244,6 +244,42 @@ data class MonthSummary(
     val paymentBreakdown: Map<PaymentMethod, Long>
 )
 
+enum class ReminderScheduleType(val wireKey: String, val label: String) {
+    MONTHLY("monthly", "ماهانه ثابت"),
+    SPECIFIC_DATE("specific_date", "تاریخ مشخص");
+
+    companion object {
+        fun fromWire(value: String?): ReminderScheduleType =
+            entries.firstOrNull { it.wireKey == value } ?: MONTHLY
+    }
+}
+
+@Serializable
+data class PaymentReminder(
+    val id: String,
+    val title: String,
+    val amount: Long = 0L,
+    val categoryId: String? = null,
+    val scheduleType: ReminderScheduleType = ReminderScheduleType.MONTHLY,
+    val dayOfMonth: Int = 1,
+    val specificDate: String? = null, // Jalali YYYY-MM-DD when SPECIFIC_DATE
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val enabled: Boolean = true,
+    val note: String? = null,
+    val lastPaidMonth: String? = null,
+    val createdAt: String = ""
+)
+
+val REMINDER_QUICK_PRESETS = listOf(
+    "اجاره خانه",
+    "قسط وام",
+    "شارژ ساختمان",
+    "قبض برق و گاز",
+    "اینترنت و موبایل",
+    "بیمه و سرویس خودرو"
+)
+
 data class WorkspaceState(
     val profile: UserProfile,
     val activeMonth: String,
@@ -340,35 +376,3 @@ fun normalizeGroupCode(rawInput: String): String? {
     return if (cleanCode.length in 6..12) cleanCode else null
 }
 
-@Serializable
-data class BackupCategoryDto(
-    val id: String? = null,
-    val name: String = "",
-    val emoji: String? = null,
-    val tone: String? = null,
-    val monthlyBudget: Long = 0L,
-    val description: String? = null,
-    val createdAt: String? = null
-)
-
-@Serializable
-data class BackupExpenseDto(
-    val id: String? = null,
-    val categoryId: String = "",
-    val monthKey: String = "",
-    val title: String = "",
-    val amount: Long = 0L,
-    val paymentMethod: String? = null,
-    val expenseType: String? = null,
-    val dayOfMonth: Int = 1,
-    val note: String? = null,
-    val createdAt: String? = null
-)
-
-@Serializable
-data class BackupPayload(
-    val exportedAt: String? = null,
-    val monthlyBudget: Long? = null,
-    val categories: List<BackupCategoryDto> = emptyList(),
-    val expenses: List<BackupExpenseDto> = emptyList()
-)

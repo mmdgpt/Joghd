@@ -214,6 +214,82 @@ describe('Joghd Firestore Security Rules', () => {
         updatedAt: nowTimestamp(),
       })
     );
+
+    // Scheduled reminders: owner can create monthly and specific-date reminders
+    await assertSucceeds(
+      alice.collection('users').doc('alice').collection('reminders').doc('rem_1').set({
+        ownerId: 'alice',
+        title: 'اجاره خانه',
+        amount: 12000000,
+        categoryId: 'cat_1',
+        scheduleType: 'monthly',
+        dayOfMonth: 5,
+        hour: 9,
+        minute: 30,
+        enabled: true,
+        note: 'واریز به صاحب‌خانه',
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    await assertSucceeds(
+      alice.collection('users').doc('alice').collection('reminders').doc('rem_2').set({
+        ownerId: 'alice',
+        title: 'بیمه شخص ثالث',
+        amount: 4500000,
+        scheduleType: 'specific_date',
+        dayOfMonth: 20,
+        specificDate: '1405-10-20',
+        hour: 10,
+        minute: 0,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    await assertSucceeds(
+      alice.collection('users').doc('alice').collection('reminders').doc('rem_1').update({
+        lastPaidMonth: '1405-09',
+        updatedAt: nowTimestamp(),
+      })
+    );
+
+    // Rejects invalid reminder payloads (missing specificDate, bad hour, bob access)
+    await assertFails(
+      alice.collection('users').doc('alice').collection('reminders').doc('rem_bad_date').set({
+        ownerId: 'alice',
+        title: 'تاریخ ناقص',
+        amount: 100000,
+        scheduleType: 'specific_date',
+        dayOfMonth: 10,
+        hour: 9,
+        minute: 0,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    await assertFails(
+      alice.collection('users').doc('alice').collection('reminders').doc('rem_bad_hour').set({
+        ownerId: 'alice',
+        title: 'ساعت اشتباه',
+        amount: 100000,
+        scheduleType: 'monthly',
+        dayOfMonth: 10,
+        hour: 25,
+        minute: 0,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    await assertFails(bob.collection('users').doc('alice').collection('reminders').get());
+    await assertFails(bob.collection('users').doc('alice').collection('reminders').doc('rem_1').delete());
+    await assertSucceeds(alice.collection('users').doc('alice').collection('reminders').doc('rem_2').delete());
   });
 
   it('supports shared group creation, invite link lookup/join, shared income & expenses, and blocks unauthorized access', async () => {

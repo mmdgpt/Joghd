@@ -5,7 +5,6 @@ import com.example.R
 import com.example.model.ActivityIconType
 import com.example.model.ActivityItem
 import com.example.model.ActivityStatus
-import com.example.model.BackupPayload
 import com.example.model.Category
 import com.example.model.CategoryTone
 import com.example.model.Expense
@@ -13,11 +12,14 @@ import com.example.model.ExpenseType
 import com.example.model.GroupInvitePreview
 import com.example.model.GroupMonthLedger
 import com.example.model.PaymentMethod
+import com.example.model.PaymentReminder
+import com.example.model.ReminderScheduleType
 import com.example.model.SharedExpense
 import com.example.model.SharedGroup
 import com.example.model.SharedIncome
 import com.example.model.UserProfile
 import com.example.util.formatToman
+import com.example.util.getCurrentJalaliDay
 import com.example.util.getCurrentJalaliMonthKey
 import com.example.util.getMonthLabel
 import com.example.util.isValidMonthKey
@@ -52,6 +54,7 @@ class FirestoreRepository(context: Context) {
     private fun categoriesCol(uid: String) = userDocRef(uid).collection("categories")
     private fun expensesCol(uid: String) = userDocRef(uid).collection("expenses")
     private fun activitiesCol(uid: String) = userDocRef(uid).collection("activities")
+    private fun remindersCol(uid: String) = userDocRef(uid).collection("reminders")
     private fun groupsCol() = db.collection("groups")
     private fun groupInvitesCol() = db.collection("groupInvites")
     private fun groupMonthDocRef(groupId: String, monthKey: String) =
@@ -182,6 +185,19 @@ class FirestoreRepository(context: Context) {
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
                     doc.toObject(ActivityDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
+                }
+            }
+            .catch { e -> handleFirestoreError(e, OperationType.LIST, path) }
+    }
+
+    fun observeReminders(uid: String): Flow<List<PaymentReminder>> {
+        val path = "users/$uid/reminders"
+        return remindersCol(uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(PaymentReminderDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDomain()
                 }
             }
             .catch { e -> handleFirestoreError(e, OperationType.LIST, path) }
@@ -548,68 +564,6 @@ class FirestoreRepository(context: Context) {
         toCopy.size
     }
 
-    suspend fun importBackup(payload: BackupPayload, activeMonth: String): Result<Unit> = runCatching {
-        val uid = requireUserId()
-        val batch = db.batch()
-        val idMap = mutableMapOf<String, String>()
-
-        payload.categories.take(50).forEach { dto ->
-            val cleanName = dto.name.trim().take(48)
-            if (cleanName.isEmpty()) return@forEach
-            val newId = newDocId("cat")
-            dto.id?.let { idMap[it] = newId }
-            val data = buildMap<String, Any> {
-                put("ownerId", uid)
-                put("name", cleanName)
-                put("emoji", (dto.emoji?.trim()?.take(12).orEmpty()).ifEmpty { "🧾" })
-                put("tone", CategoryTone.fromWire(dto.tone).wireKey)
-                put("monthlyBudget", dto.monthlyBudget.coerceAtLeast(0L))
-                dto.description?.trim()?.takeIf { it.isNotEmpty() }?.let { put("description", it.take(120)) }
-                put("createdAt", FieldValue.serverTimestamp())
-                put("updatedAt", FieldValue.serverTimestamp())
-            }
-            batch.set(categoriesCol(uid).document(newId), data)
-        }
-
-        payload.expenses.take(300).forEach { dto ->
-            val mappedCatId = idMap[dto.categoryId] ?: return@forEach
-            val cleanTitle = dto.title.trim().take(80)
-            if (cleanTitle.isEmpty() || dto.amount <= 0L) return@forEach
-            val month = if (isValidMonthKey(dto.monthKey)) dto.monthKey else activeMonth
-            val newExpId = newDocId("exp")
-            val data = buildMap<String, Any> {
-                put("ownerId", uid)
-                put("categoryId", mappedCatId)
-                put("monthKey", month)
-                put("title", cleanTitle)
-                put("amount", dto.amount)
-                put("paymentMethod", PaymentMethod.fromWire(dto.paymentMethod).wireKey)
-                put("expenseType", ExpenseType.fromWire(dto.expenseType).wireKey)
-                dto.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(240)) }
-                put("dayOfMonth", dto.dayOfMonth.coerceIn(1, 31))
-                put("createdAt", FieldValue.serverTimestamp())
-                put("updatedAt", FieldValue.serverTimestamp())
-            }
-            batch.set(expensesCol(uid).document(newExpId), data)
-        }
-
-        payload.monthlyBudget?.takeIf { it >= 0L }?.let { cap ->
-            batch.update(
-                userDocRef(uid),
-                mapOf(
-                    "monthlyBudget" to cap,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-
-        try {
-            batch.commit().await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
-        }
-    }
-
     suspend fun clearPersonalData(
         categoryIds: List<String>,
         expenseIds: List<String>,
@@ -629,6 +583,238 @@ class FirestoreRepository(context: Context) {
             } catch (e: Exception) {
                 handleFirestoreError(e, OperationType.DELETE, "users/$uid")
             }
+        }
+    }
+
+    // ==================== SCHEDULED PAYMENT REMINDERS ====================
+
+    suspend fun addReminder(
+        title: String,
+        amount: Long,
+        categoryId: String?,
+        scheduleType: ReminderScheduleType,
+        dayOfMonth: Int,
+        specificDate: String?,
+        hour: Int,
+        minute: Int,
+        note: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val remId = newDocId("rem")
+        val path = "users/$uid/reminders/$remId"
+        val cleanTitle = title.trim().take(80)
+        val data = buildMap<String, Any> {
+            put("ownerId", uid)
+            put("title", cleanTitle)
+            put("amount", amount.coerceAtLeast(0L))
+            categoryId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("categoryId", it.take(64)) }
+            put("scheduleType", scheduleType.wireKey)
+            put("dayOfMonth", dayOfMonth.coerceIn(1, 31))
+            if (scheduleType == ReminderScheduleType.SPECIFIC_DATE && !specificDate.isNullOrBlank()) {
+                put("specificDate", specificDate.trim())
+            }
+            put("hour", hour.coerceIn(0, 23))
+            put("minute", minute.coerceIn(0, 59))
+            put("enabled", true)
+            note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(200)) }
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+        try {
+            remindersCol(uid).document(remId).set(data).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+        }
+    }
+
+    suspend fun updateReminder(
+        reminderId: String,
+        title: String,
+        amount: Long,
+        categoryId: String?,
+        scheduleType: ReminderScheduleType,
+        dayOfMonth: Int,
+        specificDate: String?,
+        hour: Int,
+        minute: Int,
+        enabled: Boolean,
+        note: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/reminders/$reminderId"
+        val updates = mutableMapOf<String, Any>(
+            "title" to title.trim().take(80),
+            "amount" to amount.coerceAtLeast(0L),
+            "scheduleType" to scheduleType.wireKey,
+            "dayOfMonth" to dayOfMonth.coerceIn(1, 31),
+            "hour" to hour.coerceIn(0, 23),
+            "minute" to minute.coerceIn(0, 59),
+            "enabled" to enabled,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val cleanCat = categoryId?.trim()?.take(64)
+        if (!cleanCat.isNullOrEmpty()) {
+            updates["categoryId"] = cleanCat
+        } else {
+            updates["categoryId"] = FieldValue.delete()
+        }
+        if (scheduleType == ReminderScheduleType.SPECIFIC_DATE && !specificDate.isNullOrBlank()) {
+            updates["specificDate"] = specificDate.trim()
+        } else {
+            updates["specificDate"] = FieldValue.delete()
+        }
+        val cleanNote = note?.trim()?.take(200)
+        if (!cleanNote.isNullOrEmpty()) {
+            updates["note"] = cleanNote
+        } else {
+            updates["note"] = FieldValue.delete()
+        }
+        try {
+            remindersCol(uid).document(reminderId).update(updates).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun toggleReminderEnabled(reminderId: String, enabled: Boolean): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/reminders/$reminderId"
+        try {
+            remindersCol(uid).document(reminderId).update(
+                mapOf(
+                    "enabled" to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun markReminderPaid(
+        reminder: PaymentReminder,
+        monthKey: String,
+        logAsExpense: Boolean,
+        targetCategoryId: String?,
+        targetCategoryName: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/reminders/${reminder.id}"
+        val batch = db.batch()
+        val remUpdates = mutableMapOf<String, Any>(
+            "lastPaidMonth" to monthKey,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (reminder.scheduleType == ReminderScheduleType.SPECIFIC_DATE) {
+            remUpdates["enabled"] = false
+        }
+        batch.update(remindersCol(uid).document(reminder.id), remUpdates)
+
+        if (logAsExpense && reminder.amount > 0L && !targetCategoryId.isNullOrBlank()) {
+            val expId = newDocId("exp")
+            val actId = newDocId("act")
+            val cleanTitle = reminder.title.trim().take(80)
+            val expType = if (reminder.scheduleType == ReminderScheduleType.MONTHLY) {
+                ExpenseType.RECURRING
+            } else {
+                ExpenseType.REGULAR
+            }
+            val expData = buildMap<String, Any> {
+                put("ownerId", uid)
+                put("categoryId", targetCategoryId)
+                put("monthKey", monthKey)
+                put("title", cleanTitle)
+                put("amount", reminder.amount)
+                put("paymentMethod", PaymentMethod.ONLINE.wireKey)
+                put("expenseType", expType.wireKey)
+                reminder.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(240)) }
+                put("dayOfMonth", getCurrentJalaliDay())
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            val actData = buildMap<String, Any> {
+                put("ownerId", uid)
+                put("icon", ActivityIconType.EXPENSE.wireKey)
+                put("summary", "پرداخت یادآور «$cleanTitle» ثبت شد")
+                put("detail", "${targetCategoryName ?: "دسته"} · از یادآور پرداخت")
+                put("financialLabel", "− ${formatToman(reminder.amount)} تومان")
+                put("status", ActivityStatus.DEBT.wireKey)
+                put("categoryId", targetCategoryId)
+                put("expenseId", expId)
+                put("monthKey", monthKey)
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            batch.set(expensesCol(uid).document(expId), expData)
+            batch.set(activitiesCol(uid).document(actId), actData)
+        }
+
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun deleteReminder(reminderId: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val path = "users/$uid/reminders/$reminderId"
+        try {
+            remindersCol(uid).document(reminderId).delete().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+        }
+    }
+
+    suspend fun recordBankDeposit(
+        bankName: String,
+        reason: String,
+        amount: Long,
+        monthKey: String,
+        addToMonthlyBudget: Boolean,
+        currentMonthlyBudget: Long,
+        note: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val actId = newDocId("act")
+        val path = "users/$uid/activities/$actId"
+        val cleanReason = reason.trim().take(70)
+        val cleanBank = bankName.trim().take(36).ifEmpty { "بانک" }
+        val detailText = buildString {
+            append("واریز پیامکی $cleanBank")
+            note?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                append(" · ")
+                append(it)
+            }
+        }.take(200)
+
+        val actData = mapOf(
+            "ownerId" to uid,
+            "icon" to ActivityIconType.BUDGET.wireKey,
+            "summary" to "واریز به $cleanBank: «$cleanReason»".take(120),
+            "detail" to detailText,
+            "financialLabel" to "+ ${formatToman(amount)} تومان".take(80),
+            "status" to ActivityStatus.CREDIT.wireKey,
+            "monthKey" to monthKey,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+
+        val batch = db.batch()
+        batch.set(activitiesCol(uid).document(actId), actData)
+        if (addToMonthlyBudget && amount > 0L) {
+            val newCap = (currentMonthlyBudget.coerceAtLeast(0L) + amount)
+                .coerceAtMost(1_000_000_000_000L)
+            batch.update(
+                userDocRef(uid),
+                mapOf(
+                    "monthlyBudget" to newCap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
         }
     }
 
