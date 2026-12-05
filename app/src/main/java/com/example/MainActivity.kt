@@ -52,7 +52,6 @@ import com.example.model.GroupMonthLedger
 import com.example.model.TabPage
 import com.example.notifications.ReminderNotificationManager
 import com.example.sms.BankSmsInboxSync
-import com.example.sms.IranBankSmsParser
 import com.example.sms.PendingBankSmsStore
 import com.example.sms.PendingBankTransaction
 import com.example.ui.components.CategoryFormDialog
@@ -64,7 +63,6 @@ import com.example.ui.components.JoghdBottomNav
 import com.example.ui.components.JoinGroupDialog
 import com.example.ui.components.MonthlyReceiptDialog
 import com.example.ui.components.PushIntroDialog
-import com.example.ui.components.TestBankSmsDialog
 import com.example.ui.components.ToastBanner
 import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AuthScreen
@@ -435,7 +433,6 @@ private fun JoghdAuthenticatedApp(
     val pendingSmsTransactions by PendingBankSmsStore.pendingTransactions.collectAsStateWithLifecycle()
     val smsAutoDetectEnabled by PendingBankSmsStore.autoDetectEnabled.collectAsStateWithLifecycle()
     var activeClassifySms by remember { mutableStateOf<PendingBankTransaction?>(null) }
-    var showTestBankSms by remember { mutableStateOf(false) }
 
     var hasNotificationPermission by remember {
         mutableStateOf(ReminderNotificationManager.hasNotificationPermission(context))
@@ -723,8 +720,14 @@ private fun JoghdAuthenticatedApp(
                             currentUserId = viewModel.currentUserId,
                             onBack = { viewModel.openGroup(null) },
                             onChangeMonth = viewModel::changeGroupMonth,
-                            onUpdateGroup = { name, emoji, tone, desc ->
-                                viewModel.updateGroupInfo(openGroup, name, emoji, tone, desc)
+                            onUpdateGroup = { name, emoji, tone, desc, monthlyBudget ->
+                                viewModel.updateGroupInfo(openGroup, name, emoji, tone, desc, monthlyBudget)
+                            },
+                            onUpdateMonthlyBudget = { newCap ->
+                                viewModel.updateGroupMonthlyBudget(openGroup, newCap)
+                            },
+                            onTransferOwnership = { newOwnerUid ->
+                                viewModel.transferGroupOwnership(openGroup, newOwnerUid)
                             },
                             onLeaveGroup = { viewModel.leaveGroup(openGroup.id) },
                             onDeleteGroup = { viewModel.deleteGroup(openGroup) },
@@ -780,6 +783,7 @@ private fun JoghdAuthenticatedApp(
                                 activeReminderCount = activeReminderCount,
                                 nextUpcomingReminder = nextUpcomingReminder,
                                 pendingSmsTransactions = pendingSmsTransactions,
+                                hasGroups = groups.isNotEmpty(),
                                 onChangeMonth = viewModel::changeMonth,
                                 onCopyPrevRecurring = viewModel::copyPrevMonthRecurring,
                                 onDismissReminder = { viewModel.dismissReminder(reminderId) },
@@ -791,6 +795,8 @@ private fun JoghdAuthenticatedApp(
                                 onOpenAllActivities = { viewModel.selectTab(TabPage.ACTIVITY) },
                                 onAddExpense = { viewModel.openAddExpense(it) },
                                 onAddCategory = { viewModel.setShowAddCategory(true) },
+                                onCreateGroup = { viewModel.setShowCreateGroup(true) },
+                                onJoinGroup = { viewModel.openJoinGroupModal() },
                                 onOpenMonthlyReceipt = { viewModel.setShowMonthlyReceipt(true) }
                             )
 
@@ -832,7 +838,6 @@ private fun JoghdAuthenticatedApp(
                                 onOpenReminders = { viewModel.openRemindersScreen(true) },
                                 onOpenPushIntro = { viewModel.setShowPushIntro(true) },
                                 onToggleSmsAutoDetect = toggleSmsAutoDetect,
-                                onOpenTestBankSms = { showTestBankSms = true },
                                 onOpenPermissionsSetup = onOpenPermissionsSetup,
                                 onClearAllData = viewModel::clearAllData,
                                 onLogout = onSignOut,
@@ -852,13 +857,16 @@ private fun JoghdAuthenticatedApp(
                 if (expenseModalState.open && currentWorkspace.categories.isNotEmpty()) {
                     ExpenseFormDialog(
                         categories = currentWorkspace.categories,
+                        groups = groups,
                         defaultCategoryId = expenseModalState.defaultCategoryId ?: currentWorkspace.categories.first().id,
                         activeMonth = currentWorkspace.activeMonth,
                         existing = expenseModalState.editing,
+                        onCreateGroup = { viewModel.setShowCreateGroup(true) },
                         onClose = viewModel::closeExpenseModal,
-                        onSave = { _, catId, title, amount, paymentMethod, expenseType, note, dayOfMonth ->
+                        onSave = { _, catId, grpId, title, amount, paymentMethod, expenseType, note, dayOfMonth ->
                             viewModel.saveExpense(
                                 categoryId = catId,
+                                groupId = grpId,
                                 title = title,
                                 amount = amount,
                                 paymentMethod = paymentMethod,
@@ -874,13 +882,6 @@ private fun JoghdAuthenticatedApp(
                     CategoryFormDialog(
                         onClose = { viewModel.setShowAddCategory(false) },
                         onSave = viewModel::addCategory
-                    )
-                }
-
-                if (showCreateGroup) {
-                    GroupFormDialog(
-                        onClose = { viewModel.setShowCreateGroup(false) },
-                        onSave = viewModel::createGroup
                     )
                 }
 
@@ -935,15 +936,17 @@ private fun JoghdAuthenticatedApp(
                         transaction = classifyTarget,
                         categories = currentWorkspace.categories,
                         groups = groups,
+                        onCreateGroup = { viewModel.setShowCreateGroup(true) },
                         onDismiss = { activeClassifySms = null },
                         onIgnoreTransaction = { txId ->
                             PendingBankSmsStore.remove(context, txId)
                             activeClassifySms = null
                             viewModel.showToast("پیامک بانکی نادیده گرفته شد.")
                         },
-                        onSaveWithdrawal = { txId, catId, bankName, reason, amount, payMethod, expType, note, onDone ->
+                        onSaveWithdrawal = { txId, catId, grpId, bankName, reason, amount, payMethod, expType, note, onDone ->
                             viewModel.recordSmsWithdrawal(
                                 categoryId = catId,
+                                groupId = grpId,
                                 bankName = bankName,
                                 reason = reason,
                                 amount = amount,
@@ -981,23 +984,18 @@ private fun JoghdAuthenticatedApp(
                     )
                 }
 
-                if (showTestBankSms) {
-                    TestBankSmsDialog(
-                        onClose = { showTestBankSms = false },
-                        onParseAndTrigger = { sender, body ->
-                            val parsed = IranBankSmsParser.parse(sender, body)
-                            if (parsed == null) {
-                                "این متن به‌عنوان پیامک واریز یا برداشت بانکی شناسایی نشد."
-                            } else {
-                                PendingBankSmsStore.enqueue(context, parsed, allowHandledDuplicate = true)
-                                val notified = ReminderNotificationManager.showBankSmsNotification(context, parsed)
-                                activeClassifySms = parsed
-                                viewModel.showToast(
-                                    if (notified) "پیامک شناسایی شد و اعلان آن ارسال شد!"
-                                    else "پیامک شناسایی شد! (برای نمایش اعلان، دسترسی اعلان گوشی را فعال کن)"
-                                )
-                                null
-                            }
+                if (showCreateGroup) {
+                    GroupFormDialog(
+                        onClose = { viewModel.setShowCreateGroup(false) },
+                        onSave = { name, emoji, tone, desc, monthlyBudget ->
+                            viewModel.createGroup(
+                                name = name,
+                                emoji = emoji,
+                                tone = tone,
+                                description = desc,
+                                monthlyBudget = monthlyBudget,
+                                navigateAfterCreate = !expenseModalState.open && activeClassifySms == null
+                            )
                         }
                     )
                 }

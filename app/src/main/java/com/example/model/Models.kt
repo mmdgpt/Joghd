@@ -146,6 +146,7 @@ data class SharedGroup(
     val latestMonthKey: String,
     val latestIncomeTotal: Long,
     val latestExpenseTotal: Long,
+    val monthlyBudget: Long = 0L,
     val createdAt: String
 ) {
     val memberCount: Int get() = memberUids.size

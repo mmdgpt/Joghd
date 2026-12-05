@@ -451,4 +451,109 @@ describe('Joghd Firestore Security Rules', () => {
     await assertSucceeds(alice.collection('groupInvites').doc('JGH4K9').delete());
     await assertSucceeds(alice.collection('groups').doc('grp_home').delete());
   });
+
+  it('enforces group monthlyBudget cap and owner-only ownership transfer to existing members', async () => {
+    const alice = dbFor('alice');
+    const bob = dbFor('bob');
+    const charlie = dbFor('charlie');
+
+    // Alice creates group with initial monthlyBudget cap
+    await assertSucceeds(
+      alice.collection('groups').doc('grp_cap').set({
+        ...validGroup('alice', 'CAP999'),
+        monthlyBudget: 20000000,
+      })
+    );
+    await assertSucceeds(alice.collection('groupInvites').doc('CAP999').set(validInvite('grp_cap', 'alice')));
+
+    // Bob joins group
+    await assertSucceeds(
+      bob.collection('groups').doc('grp_cap').update({
+        memberUids: ['alice', 'bob'],
+        'memberNames.bob': 'سارا',
+        'memberAvatars.bob': 4,
+        updatedAt: nowTimestamp(),
+      })
+    );
+
+    // Owner Alice can update monthlyBudget; non-owner Bob cannot; negative budget is rejected
+    await assertSucceeds(
+      alice.collection('groups').doc('grp_cap').update({
+        monthlyBudget: 25000000,
+        updatedAt: nowTimestamp(),
+      })
+    );
+    await assertFails(
+      bob.collection('groups').doc('grp_cap').update({
+        monthlyBudget: 99999999,
+        updatedAt: nowTimestamp(),
+      })
+    );
+    await assertFails(
+      alice.collection('groups').doc('grp_cap').update({
+        monthlyBudget: -100,
+        updatedAt: nowTimestamp(),
+      })
+    );
+
+    // Non-owner Bob cannot transfer ownership to himself
+    await assertFails(
+      bob.collection('groups').doc('grp_cap').update({
+        ownerId: 'bob',
+        updatedAt: nowTimestamp(),
+      })
+    );
+
+    // Owner Alice cannot transfer ownership to non-member Charlie
+    await assertFails(
+      alice.collection('groups').doc('grp_cap').update({
+        ownerId: 'charlie',
+        updatedAt: nowTimestamp(),
+      })
+    );
+
+    // Owner Alice transfers group & invite ownership to existing member Bob
+    await assertSucceeds(
+      alice.collection('groups').doc('grp_cap').update({
+        ownerId: 'bob',
+        updatedAt: nowTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      alice.collection('groupInvites').doc('CAP999').update({
+        ownerId: 'bob',
+      })
+    );
+
+    // Former owner Alice can no longer rename, change monthlyBudget, or delete the group
+    await assertFails(
+      alice.collection('groups').doc('grp_cap').update({
+        monthlyBudget: 5000000,
+        updatedAt: nowTimestamp(),
+      })
+    );
+    await assertFails(alice.collection('groups').doc('grp_cap').delete());
+
+    // Former owner Alice CAN now voluntarily leave the group
+    await assertSucceeds(
+      alice.collection('groups').doc('grp_cap').update({
+        memberUids: ['bob'],
+        memberNames: { bob: 'سارا' },
+        memberAvatars: { bob: 4 },
+        updatedAt: nowTimestamp(),
+      })
+    );
+
+    // New owner Bob CAN update group info/budget and delete group & invite
+    await assertSucceeds(
+      bob.collection('groups').doc('grp_cap').update({
+        name: 'گروه سارا',
+        monthlyBudget: 18000000,
+        updatedAt: nowTimestamp(),
+      })
+    );
+    await assertSucceeds(bob.collection('groupInvites').doc('CAP999').delete());
+    await assertSucceeds(bob.collection('groups').doc('grp_cap').delete());
+  });
 });
+

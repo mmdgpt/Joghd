@@ -23,15 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
@@ -53,13 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,7 +75,6 @@ import com.example.ui.theme.Ink
 import com.example.ui.theme.InkFaint
 import com.example.ui.theme.InkSoft
 import com.example.ui.theme.LineColor
-import com.example.ui.theme.NavyCardSubtext
 import com.example.ui.theme.SegmentedAuthBg
 import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.Violet
@@ -90,14 +82,7 @@ import com.example.ui.theme.VioletIconAccent
 import com.example.ui.theme.VioletTint
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnSoft
-import com.example.util.detectIranBank
-import com.example.util.formatCardNumber
-import com.example.util.formatToman
-import com.example.util.isValidLuhnCard
-import com.example.util.normalizeCardNumber
-import com.example.util.parseAmountInput
 import com.example.util.toPersianDigits
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -112,42 +97,19 @@ fun ProfileScreen(
     onOpenReminders: () -> Unit,
     onOpenPushIntro: () -> Unit,
     onToggleSmsAutoDetect: (Boolean) -> Unit = {},
-    onOpenTestBankSms: () -> Unit = {},
     onOpenPermissionsSetup: () -> Unit = {},
     onClearAllData: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
 
-    var name by remember(profile.name) { mutableStateOf(profile.name) }
     var avatarId by remember(profile.avatarId) { mutableStateOf(profile.avatarId) }
-    var monthlyBudgetText by remember(profile.monthlyBudget) {
-        mutableStateOf(if (profile.monthlyBudget > 0L) toPersianDigits(profile.monthlyBudget) else "")
-    }
-    var cardInput by remember(profile.card) {
-        mutableStateOf(if (profile.card.isNotEmpty()) formatCardNumber(profile.card, true) else "")
-    }
     var pushEnabled by remember(profile.pushEnabled) { mutableStateOf(profile.pushEnabled) }
-    var savingProfile by remember { mutableStateOf(false) }
-    var copiedCard by remember { mutableStateOf(false) }
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var editingNameInput by remember(profile.name) { mutableStateOf(profile.name) }
+    var savingName by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-
-    val normalizedCard = normalizeCardNumber(cardInput)
-    val detectedBank = detectIranBank(normalizedCard)
-    val savedBank = detectIranBank(profile.card)
-    val cardInvalid = normalizedCard.length == 16 && !isValidLuhnCard(normalizedCard)
-    val cardIncomplete = normalizedCard.isNotEmpty() && normalizedCard.length < 16
-
-    val parsedBudget = if (monthlyBudgetText.trim().isEmpty()) 0L else parseAmountInput(monthlyBudgetText)
-    val budgetInvalid = parsedBudget == null || parsedBudget < 0L
-
-    val canSave = !savingProfile &&
-        name.trim().isNotEmpty() &&
-        !cardInvalid &&
-        !cardIncomplete &&
-        !budgetInvalid
 
     Box(
         modifier = Modifier
@@ -172,7 +134,7 @@ fun ProfileScreen(
                 )
             }
 
-            // Card 1: Identity & Cloud Sync status
+            // Card 1: Identity & Inline Name Edit + Cloud Sync status
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -185,14 +147,45 @@ fun ProfileScreen(
                             OwlAvatar(avatarId = avatarId, size = OwlAvatarSize.XL)
                             Spacer(modifier = Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = profile.name,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = profile.name,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    IconButton(
+                                        onClick = {
+                                            editingNameInput = profile.name
+                                            showEditNameDialog = true
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("profile_edit_name_button")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(VioletTint),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Edit,
+                                                contentDescription = "ویرایش نام نمایشی",
+                                                tint = Violet,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (profile.email.isNotBlank()) {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
@@ -233,7 +226,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Card 2: 9 Owl Avatars
+            // Card 2: 9 Owl Avatars (auto-saves on selection)
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -274,7 +267,14 @@ fun ProfileScreen(
                                                     if (active) Modifier.border(2.dp, Ink, RoundedCornerShape(20.dp))
                                                     else Modifier
                                                 )
-                                                .clickable { avatarId = option.id }
+                                                .clickable {
+                                                    if (avatarId != option.id) {
+                                                        avatarId = option.id
+                                                        scope.launch {
+                                                            onSaveProfile(profile.copy(avatarId = option.id))
+                                                        }
+                                                    }
+                                                }
                                                 .testTag("profile_avatar_${option.id}"),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -288,7 +288,7 @@ fun ProfileScreen(
                 }
             }
 
-            // Card 3: Profile Form + Monthly Budget + Bank Card + Push Switch
+            // Card 3: Smart Reminders & Notifications
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -300,121 +300,6 @@ fun ProfileScreen(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column {
-                            Text("اسمی که در برنامه و گروه‌ها دیده می‌شی", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            JoghdTextField(
-                                value = name,
-                                onValueChange = { if (it.length <= 60) name = it },
-                                placeholder = "نام تو",
-                                modifier = Modifier.testTag("profile_name_input")
-                            )
-                        }
-
-                        Column {
-                            Text("سقف بودجه کل ماهانه (تومان)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            JoghdTextField(
-                                value = monthlyBudgetText,
-                                onValueChange = { monthlyBudgetText = it },
-                                placeholder = "مثلاً ۱۵,۰۰۰,۰۰۰",
-                                isLtr = true,
-                                isError = budgetInvalid,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.testTag("profile_budget_input")
-                            )
-                            if (!budgetInvalid && (parsedBudget ?: 0L) > 0L) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "معادل ${formatToman(parsedBudget!!)} تومان در ماه",
-                                    fontSize = 11.sp,
-                                    color = InkSoft
-                                )
-                            } else if (budgetInvalid) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "مبلغ بودجه را با عدد صحیح وارد کن.",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BadRed
-                                )
-                            }
-                        }
-
-                        Column {
-                            Text("شماره کارت بانکی (اختیاری)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            JoghdTextField(
-                                value = cardInput,
-                                onValueChange = { cardInput = formatCardNumber(it, true) },
-                                placeholder = "۱۲۳۴ ۵۶۷۸ ۹۰۱۲ ۳۴۵۶",
-                                isLtr = true,
-                                isError = cardInvalid,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.testTag("profile_card_input")
-                            )
-
-                            if (normalizedCard.length >= 6) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(BgPage)
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(detectedBank?.let { Color(it.bgHex) } ?: SurfaceWhite),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (detectedBank != null) {
-                                            Text(
-                                                text = detectedBank.shortName,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(detectedBank.colorHex),
-                                                maxLines = 1
-                                            )
-                                        } else {
-                                            Icon(Icons.Filled.CreditCard, contentDescription = null, tint = InkSoft, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column {
-                                        Text(
-                                            text = detectedBank?.name ?: "بانک شناسایی نشد",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Ink
-                                        )
-                                        Text(
-                                            text = when {
-                                                cardInvalid -> "ارقام شماره کارت معتبر نیست"
-                                                cardIncomplete -> "شماره کارت باید ۱۶ رقم باشد"
-                                                else -> "شماره کارت معتبر است"
-                                            },
-                                            fontSize = 11.sp,
-                                            color = InkSoft
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (cardInvalid) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "شماره کارت معتبر نیست؛ ارقام را دوباره بررسی کن.",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BadRed
-                                )
-                            }
-                        }
-
                         // Notification Switch Card
                         Row(
                             modifier = Modifier
@@ -445,7 +330,12 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Switch(
                                 checked = pushEnabled,
-                                onCheckedChange = { pushEnabled = it },
+                                onCheckedChange = { checked ->
+                                    pushEnabled = checked
+                                    scope.launch {
+                                        onSaveProfile(profile.copy(pushEnabled = checked))
+                                    }
+                                },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = SurfaceWhite,
                                     checkedTrackColor = Violet,
@@ -490,43 +380,11 @@ fun ProfileScreen(
                                 .padding(vertical = 4.dp)
                                 .testTag("profile_push_guide_button")
                         )
-
-                        Button(
-                            onClick = {
-                                if (!canSave) return@Button
-                                savingProfile = true
-                                scope.launch {
-                                    onSaveProfile(
-                                        profile.copy(
-                                            name = name.trim(),
-                                            avatarId = avatarId,
-                                            monthlyBudget = parsedBudget ?: 0L,
-                                            card = normalizedCard,
-                                            pushEnabled = pushEnabled
-                                        )
-                                    )
-                                    savingProfile = false
-                                }
-                            },
-                            enabled = canSave,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 54.dp)
-                                .testTag("profile_save_button")
-                        ) {
-                            Text(
-                                text = if (savingProfile) "در حال ذخیره…" else "ذخیره تغییرات",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
                     }
                 }
             }
 
-            // Card 3.5: Automatic Bank SMS Detection
+            // Card 4: Automatic Bank SMS Detection
             item {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -651,115 +509,6 @@ fun ProfileScreen(
                                 color = Ink
                             )
                         }
-
-                        OutlinedButton(
-                            onClick = onOpenTestBankSms,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, LineColor),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("profile_test_bank_sms_button")
-                        ) {
-                            Icon(Icons.Filled.Sms, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "آزمایش شناسایی پیامک بانکی",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Ink
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Card 4: Saved Navy Bank Card
-            if (profile.card.isNotEmpty()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = SurfaceWhite,
-                        shadowElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
-                            Text("کارت ثبت‌شده", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 112.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Ink)
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(SurfaceWhite),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = savedBank?.shortName ?: "بانک",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = savedBank?.let { Color(it.colorHex) } ?: Ink
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = savedBank?.name ?: "کارت بانکی",
-                                        fontSize = 13.sp,
-                                        color = NavyCardSubtext
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(18.dp))
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = formatCardNumber(profile.card, true),
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = SurfaceWhite,
-                                        letterSpacing = 2.sp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Left
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(profile.card))
-                                    copiedCard = true
-                                    onToast("شماره کارت کپی شد.", false)
-                                    scope.launch {
-                                        delay(2000L)
-                                        copiedCard = false
-                                    }
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                            ) {
-                                Icon(
-                                    if (copiedCard) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (copiedCard) "شماره کارت کپی شد" else "کپی شماره کارت",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -805,6 +554,107 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("خروج از حساب گوگل", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Edit Display Name Dialog
+    if (showEditNameDialog) {
+        val trimmedName = editingNameInput.trim()
+        val canSaveName = !savingName && trimmedName.isNotEmpty()
+        Dialog(onDismissRequest = { if (!savingName) showEditNameDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = SurfaceWhite,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ویرایش نام نمایشی",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Ink
+                        )
+                        IconButton(
+                            onClick = { if (!savingName) showEditNameDialog = false },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(BgPage)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "بستن", tint = Ink)
+                        }
+                    }
+
+                    Text(
+                        text = "این نام در برنامه و گروه‌های مشترک نمایش داده می‌شود.",
+                        fontSize = 13.sp,
+                        color = InkSoft
+                    )
+
+                    JoghdTextField(
+                        value = editingNameInput,
+                        onValueChange = { if (it.length <= 60) editingNameInput = it },
+                        placeholder = "نام نمایشی تو",
+                        modifier = Modifier.testTag("profile_edit_name_input")
+                    )
+
+                    if (trimmedName.isEmpty()) {
+                        Text(
+                            text = "نام نمایشی نمی‌تواند خالی باشد.",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BadRed
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            if (!canSaveName) return@Button
+                            savingName = true
+                            scope.launch {
+                                val saved = onSaveProfile(profile.copy(name = trimmedName))
+                                savingName = false
+                                if (saved) {
+                                    showEditNameDialog = false
+                                }
+                            }
+                        },
+                        enabled = canSaveName,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("profile_save_name_button")
+                    ) {
+                        Text(
+                            text = if (savingName) "در حال ذخیره…" else "ذخیره نام",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    Button(
+                        onClick = { if (!savingName) showEditNameDialog = false },
+                        enabled = !savingName,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SegmentedAuthBg, contentColor = Ink),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("انصراف", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

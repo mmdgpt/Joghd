@@ -100,10 +100,12 @@ fun ClassifyBankSmsDialog(
     categories: List<Category>,
     groups: List<SharedGroup>,
     onDismiss: () -> Unit,
+    onCreateGroup: () -> Unit,
     onIgnoreTransaction: (String) -> Unit,
     onSaveWithdrawal: (
         transactionId: String,
         categoryId: String,
+        groupId: String,
         bankName: String,
         reason: String,
         amount: Long,
@@ -131,6 +133,9 @@ fun ClassifyBankSmsDialog(
     var reason by remember(transaction.id) { mutableStateOf("") }
     var selectedCategoryId by remember(transaction.id, categories) {
         mutableStateOf(categories.firstOrNull()?.id)
+    }
+    var selectedWithdrawalGroupId by remember(transaction.id, groups) {
+        mutableStateOf(groups.firstOrNull()?.id)
     }
     var expenseType by remember(transaction.id) { mutableStateOf(ExpenseType.REGULAR) }
     var addToMonthlyBudget by remember(transaction.id) { mutableStateOf(false) }
@@ -394,6 +399,93 @@ fun ClassifyBankSmsDialog(
                         }
                     }
 
+                    // Mandatory Group picker for withdrawal receipt
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("جز مخارج کدام گروه است؟", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
+                            Surface(shape = CircleShape, color = VioletTint) {
+                                Text(
+                                    text = "اجباری",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Violet,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (groups.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = BadSoft,
+                                border = BorderStroke(1.dp, BadRed.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "هنوز گروهی نساختی؛ ساخت گروه برای ثبت مخارج اجباری است.",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BadRed
+                                    )
+                                    Button(
+                                        onClick = onCreateGroup,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 42.dp)
+                                            .testTag("sms_create_required_group_button")
+                                    ) {
+                                        Text("ساخت گروه جدید", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                groups.forEach { grp ->
+                                    val active = selectedWithdrawalGroupId == grp.id
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (active) VioletTint else BgPage,
+                                        border = BorderStroke(1.dp, if (active) Violet else LineColor),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { selectedWithdrawalGroupId = grp.id; errorMsg = null }
+                                            .testTag("sms_withdrawal_group_${grp.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(grp.emoji, fontSize = 15.sp)
+                                            Text(
+                                                text = grp.name,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (active) Violet else Ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Expense type pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -610,11 +702,17 @@ fun ClassifyBankSmsDialog(
                                 errorMsg = "ابتدا از صفحه اصلی یک دسته‌بندی هزینه بساز و سپس ثبت کن."
                                 return@Button
                             }
+                            val grpId = selectedWithdrawalGroupId ?: groups.firstOrNull()?.id
+                            if (grpId.isNullOrBlank()) {
+                                errorMsg = "ابتدا یک گروه بساز و مشخص کن این خرج برای کدام گروه است."
+                                return@Button
+                            }
                             errorMsg = null
                             isSaving = true
                             onSaveWithdrawal(
                                 transaction.id,
                                 catId,
+                                grpId,
                                 transaction.bankName,
                                 cleanReason,
                                 validAmount,
@@ -733,154 +831,3 @@ private fun SmsTypeTab(
     }
 }
 
-@Composable
-fun TestBankSmsDialog(
-    onClose: () -> Unit,
-    onParseAndTrigger: (sender: String, body: String) -> String?
-) {
-    var sender by remember { mutableStateOf("BankMellat") }
-    var smsBody by remember {
-        mutableStateOf("بانک ملت\nبرداشت: 3,500,000- ریال\nحساب: 12345678\nمانده: 18,200,000 ریال")
-    }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = SurfaceWhite,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "آزمایش شناسایی پیامک بانکی",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Ink
-                    )
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(BgPage)
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "بستن", tint = Ink)
-                    }
-                }
-
-                Text(
-                    text = "می‌توانی یکی از نمونه‌ها را انتخاب کنی یا متن واقعی پیامک بانکت را جایگذاری کنی تا تحلیل و اعلان آن را تست کنی.",
-                    fontSize = 12.sp,
-                    color = InkSoft,
-                    lineHeight = 19.sp
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        Triple(
-                            "برداشت ملت",
-                            "BankMellat",
-                            "بانک ملت\nبرداشت: 3,500,000- ریال\nحساب: 441234\nمانده: 18,200,000 ریال"
-                        ),
-                        Triple(
-                            "واریز بلوبانک",
-                            "BluBank",
-                            "بلوبانک سامان\nمبلغ 2,400,000 تومان به حساب شما واریز شد.\nموجودی: 9,150,000 تومان"
-                        ),
-                        Triple(
-                            "خرید بانک ملی",
-                            "BMI",
-                            "بانک ملی ایران\nانتقال از کارت ****6037\nمبلغ: 850,000 ریال\nمانده: 12,400,000 ریال"
-                        )
-                    ).forEach { (label, presetSender, presetBody) ->
-                        Surface(
-                            shape = CircleShape,
-                            color = VioletTint,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    sender = presetSender
-                                    smsBody = presetBody
-                                    errorMsg = null
-                                }
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Violet,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-
-                JoghdTextField(
-                    value = sender,
-                    onValueChange = { sender = it },
-                    placeholder = "سرشماره یا نام بانک (مثلاً BankMellat)",
-                    isLtr = true,
-                    modifier = Modifier.testTag("test_sms_sender_input")
-                )
-
-                JoghdTextField(
-                    value = smsBody,
-                    onValueChange = { smsBody = it; errorMsg = null },
-                    placeholder = "متن پیامک بانکی را اینجا وارد کن…",
-                    singleLine = false,
-                    minLines = 4,
-                    modifier = Modifier.testTag("test_sms_body_input")
-                )
-
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg!!,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BadRed
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        val err = onParseAndTrigger(sender, smsBody)
-                        if (err != null) {
-                            errorMsg = err
-                        } else {
-                            onClose()
-                        }
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("test_sms_run_button")
-                ) {
-                    Text("تحلیل پیامک و ارسال اعلان", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-                }
-            }
-        }
-    }
-}

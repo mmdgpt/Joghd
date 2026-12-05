@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +72,7 @@ import com.example.model.Expense
 import com.example.model.ExpenseType
 import com.example.model.MonthSummary
 import com.example.model.PaymentMethod
+import com.example.model.SharedGroup
 import com.example.ui.screens.EmojiPickerGrid
 import com.example.ui.theme.BadRed
 import com.example.ui.theme.BadSoft
@@ -102,13 +105,16 @@ import kotlin.math.abs
 @Composable
 fun ExpenseFormDialog(
     categories: List<Category>,
+    groups: List<SharedGroup>,
     defaultCategoryId: String,
     activeMonth: String,
     existing: Expense?,
     onClose: () -> Unit,
+    onCreateGroup: () -> Unit,
     onSave: (
         id: String?,
         categoryId: String,
+        groupId: String?,
         title: String,
         amount: Long,
         paymentMethod: PaymentMethod,
@@ -119,6 +125,9 @@ fun ExpenseFormDialog(
 ) {
     var categoryId by remember {
         mutableStateOf(existing?.categoryId ?: defaultCategoryId.ifEmpty { categories.firstOrNull()?.id.orEmpty() })
+    }
+    var selectedGroupId by remember(groups) {
+        mutableStateOf(groups.firstOrNull()?.id)
     }
     var amountInput by remember { mutableStateOf(existing?.let { toPersianDigits(it.amount) } ?: "") }
     var title by remember { mutableStateOf(existing?.title ?: "") }
@@ -275,6 +284,108 @@ fun ExpenseFormDialog(
                         }
                     }
 
+                    // Mandatory Group Selector Card (for new expenses / payment receipts)
+                    if (existing == null) {
+                        Surface(shape = RoundedCornerShape(28.dp), color = SurfaceWhite) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "جز مخارج کدام گروه است؟",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Ink
+                                    )
+                                    Surface(shape = CircleShape, color = VioletTint) {
+                                        Text(
+                                            text = "اجباری",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Violet,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (groups.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = BadSoft,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "هنوز هیچ گروهی نساختی! ساخت گروه برای ثبت مخارج اجباری است.",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = BadRed
+                                            )
+                                            Button(
+                                                onClick = onCreateGroup,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp)
+                                                    .testTag("expense_create_required_group_button")
+                                            ) {
+                                                Text("ساخت گروه جدید", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        groups.forEach { grp ->
+                                            val active = selectedGroupId == grp.id
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (active) VioletTint else BgPage,
+                                                border = BorderStroke(1.dp, if (active) Violet else LineColor),
+                                                modifier = Modifier
+                                                    .heightIn(min = 44.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable {
+                                                        selectedGroupId = grp.id
+                                                        if (error.isNotEmpty()) error = ""
+                                                    }
+                                                    .testTag("expense_group_option_${grp.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(grp.emoji, fontSize = 16.sp)
+                                                    Text(
+                                                        text = grp.name,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (active) Violet else Ink,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Card 2: Payment Method & Type
                     Surface(shape = RoundedCornerShape(28.dp), color = SurfaceWhite) {
                         Column(
@@ -387,6 +498,16 @@ fun ExpenseFormDialog(
                                 error = "ابتدا یک دسته‌بندی انتخاب کن."
                                 return@Button
                             }
+                            val chosenGroupId = if (existing == null) {
+                                val gId = selectedGroupId ?: groups.firstOrNull()?.id
+                                if (gId.isNullOrBlank()) {
+                                    error = "ابتدا یک گروه بساز و مشخص کن این خرج برای کدام گروه است."
+                                    return@Button
+                                }
+                                gId
+                            } else {
+                                null
+                            }
                             if (parsedAmount == null || parsedAmount <= 0L) {
                                 error = "مبلغ را به تومان و با عدد صحیح بزرگ‌تر از صفر وارد کن."
                                 return@Button
@@ -399,6 +520,7 @@ fun ExpenseFormDialog(
                             onSave(
                                 existing?.id,
                                 categoryId,
+                                chosenGroupId,
                                 title.trim(),
                                 parsedAmount,
                                 paymentMethod,

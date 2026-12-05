@@ -316,7 +316,8 @@ object ReminderNotificationManager {
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_owl)
+            .setColor(0xFF5B3FD6.toInt())
             .setContentTitle("یادآور پرداخت: $title")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
@@ -356,7 +357,8 @@ object ReminderNotificationManager {
         val bodyText = "برای مشخص کردن علت و ثبت در جغد، روی این اعلان لمس کنید."
 
         val notification = NotificationCompat.Builder(context, BANK_SMS_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_owl)
+            .setColor(0xFF5B3FD6.toInt())
             .setContentTitle(titleText)
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))

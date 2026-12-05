@@ -34,7 +34,9 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,13 +74,16 @@ import com.example.model.PaymentMethod
 import com.example.model.SharedExpense
 import com.example.model.SharedGroup
 import com.example.model.SharedIncome
+import com.example.ui.components.GroupBudgetCapDialog
 import com.example.ui.components.GroupFormDialog
+import com.example.ui.components.GroupMonthlyReportDialog
 import com.example.ui.components.OwlAvatar
 import com.example.ui.components.OwlAvatarSize
 import com.example.ui.components.ProgressBarRounded
 import com.example.ui.components.SegmentedTabs
 import com.example.ui.components.SharedExpenseFormDialog
 import com.example.ui.components.SharedIncomeFormDialog
+import com.example.ui.components.TransferGroupOwnerDialog
 import com.example.ui.theme.BadBorder
 import com.example.ui.theme.BadRed
 import com.example.ui.theme.BadSoft
@@ -94,7 +99,9 @@ import com.example.ui.theme.SegmentedAuthBg
 import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.Violet
 import com.example.ui.theme.VioletTint
+import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnBar
+import com.example.ui.theme.WarnSoft
 import com.example.util.formatToman
 import com.example.util.getMonthLabel
 import com.example.util.toPersianDigits
@@ -113,7 +120,9 @@ fun GroupDetailScreen(
     currentUserId: String,
     onBack: () -> Unit,
     onChangeMonth: (Int) -> Unit,
-    onUpdateGroup: (name: String, emoji: String, tone: CategoryTone, description: String?) -> Unit,
+    onUpdateGroup: (name: String, emoji: String, tone: CategoryTone, description: String?, monthlyBudget: Long) -> Unit,
+    onUpdateMonthlyBudget: (Long) -> Unit,
+    onTransferOwnership: (newOwnerUid: String) -> Unit,
     onLeaveGroup: () -> Unit,
     onDeleteGroup: () -> Unit,
     onSaveIncome: (existingId: String?, title: String, amount: Long, dayOfMonth: Int, note: String?) -> Unit,
@@ -139,6 +148,9 @@ fun GroupDetailScreen(
 
     var selectedTab by remember { mutableStateOf(GroupDetailTab.EXPENSES) }
     var showEditGroup by remember { mutableStateOf(false) }
+    var showBudgetCapModal by remember { mutableStateOf(false) }
+    var showMonthlyReport by remember { mutableStateOf(false) }
+    var transferTargetMember by remember { mutableStateOf<GroupMemberStats?>(null) }
     var showIncomeModal by remember { mutableStateOf(false) }
     var editingIncome by remember { mutableStateOf<SharedIncome?>(null) }
     var showExpenseModal by remember { mutableStateOf(false) }
@@ -241,16 +253,29 @@ fun GroupDetailScreen(
                         }
                     }
 
-                    if (isOwner) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconButton(
-                            onClick = { showEditGroup = true },
+                            onClick = { showMonthlyReport = true },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(SurfaceWhite)
-                                .testTag("group_detail_edit_button")
+                                .testTag("group_detail_report_button")
                         ) {
-                            Icon(Icons.Filled.Edit, contentDescription = "ویرایش گروه", tint = Ink)
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "گزارش ماهانه و PDF", tint = Violet)
+                        }
+
+                        if (isOwner) {
+                            IconButton(
+                                onClick = { showEditGroup = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(SurfaceWhite)
+                                    .testTag("group_detail_edit_button")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = "ویرایش گروه", tint = Ink)
+                            }
                         }
                     }
                 }
@@ -392,6 +417,124 @@ fun GroupDetailScreen(
                             }
                         }
 
+                        // Monthly Shared Spending Cap section
+                        val monthlyCap = group.monthlyBudget
+                        if (monthlyCap > 0L) {
+                            val capPercent = ((ledger.totalExpense.toDouble() / monthlyCap.toDouble()) * 100.0).toInt()
+                            val capRemain = monthlyCap - ledger.totalExpense
+                            val capColor = when {
+                                ledger.totalExpense > monthlyCap -> BadRed
+                                capPercent >= 80 -> WarnBar
+                                else -> GoodGreen
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(SurfaceWhite.copy(alpha = 0.88f))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "سقف مخارج ماهانه مشترک",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = InkSoft
+                                        )
+                                        Text(
+                                            text = "${formatToman(monthlyCap)} تومان",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Ink,
+                                            modifier = Modifier.testTag("group_monthly_cap_text")
+                                        )
+                                    }
+                                    if (isOwner) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = VioletTint,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { showBudgetCapModal = true }
+                                                .testTag("group_edit_budget_cap_button")
+                                        ) {
+                                            Text(
+                                                text = "ویرایش سقف",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Violet,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (capRemain >= 0L) {
+                                            "باقی‌مانده تا سقف: ${formatToman(capRemain)} ت"
+                                        } else {
+                                            "عبور از سقف: ${formatToman(-capRemain)} ت"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (capRemain < 0L) BadRed else if (capPercent >= 80) WarnAmber else GoodGreen
+                                    )
+                                    Text(
+                                        text = "${toPersianDigits(capPercent)}٪",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = capColor
+                                    )
+                                }
+                                ProgressBarRounded(
+                                    percent = capPercent,
+                                    barColor = capColor,
+                                    trackColor = BgPage,
+                                    heightDp = 8
+                                )
+                            }
+                        } else if (isOwner) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = SurfaceWhite.copy(alpha = 0.8f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { showBudgetCapModal = true }
+                                    .testTag("group_set_budget_cap_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "تعیین سقف مخارج ماهانه مشترک",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Violet
+                                    )
+                                    Text(
+                                        text = "+ تنظیم",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Violet
+                                    )
+                                }
+                            }
+                        }
+
                         // Quick Action Buttons: Add Shared Income & Add Shared Expense
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -430,6 +573,29 @@ fun GroupDetailScreen(
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text("ثبت هزینه", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                             }
+                        }
+
+                        // Monthly Report & PDF Export Button
+                        Button(
+                            onClick = { showMonthlyReport = true },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SurfaceWhite,
+                                contentColor = Violet
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("group_open_monthly_report_button")
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "گزارش ماهانه گروه و خروجی PDF",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Violet
+                            )
                         }
                     }
                 }
@@ -754,33 +920,71 @@ fun GroupDetailScreen(
                                         )
                                     }
                                 }
+
+                                if (isOwner && !member.owner) {
+                                    OutlinedButton(
+                                        onClick = { transferTargetMember = member },
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, Violet.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("group_transfer_owner_${member.uid}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SwapHoriz,
+                                            contentDescription = null,
+                                            tint = Violet,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "انتقال مدیریت به ${member.name}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Violet
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     item {
-                        OutlinedButton(
-                            onClick = { showConfirmDanger = true },
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, BadBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("group_danger_action_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isOwner) Icons.Filled.DeleteOutline else Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                tint = BadRed,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isOwner) "حذف کامل گروه مشترک" else "خروج از گروه مشترک",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BadRed
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showConfirmDanger = true },
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, BadBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("group_danger_action_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isOwner) Icons.Filled.DeleteOutline else Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = null,
+                                    tint = BadRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isOwner) "حذف کامل گروه مشترک" else "خروج از گروه مشترک",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BadRed
+                                )
+                            }
+                            if (isOwner && group.memberCount > 1) {
+                                Text(
+                                    text = "برای خروج از گروه بدون حذف آن، ابتدا از دکمه «انتقال مدیریت» بالا مدیریت گروه را به یکی از اعضا واگذار کنید.",
+                                    fontSize = 11.sp,
+                                    color = InkSoft,
+                                    lineHeight = 18.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -792,9 +996,46 @@ fun GroupDetailScreen(
         GroupFormDialog(
             existing = group,
             onClose = { showEditGroup = false },
-            onSave = { name, emoji, tone, desc ->
-                onUpdateGroup(name, emoji, tone, desc)
+            onSave = { name, emoji, tone, desc, monthlyBudget ->
+                onUpdateGroup(name, emoji, tone, desc, monthlyBudget)
                 showEditGroup = false
+            }
+        )
+    }
+
+    if (showBudgetCapModal) {
+        GroupBudgetCapDialog(
+            currentCap = group.monthlyBudget,
+            onClose = { showBudgetCapModal = false },
+            onSave = { newCap ->
+                onUpdateMonthlyBudget(newCap)
+                showBudgetCapModal = false
+            }
+        )
+    }
+
+    if (showMonthlyReport) {
+        GroupMonthlyReportDialog(
+            group = group,
+            ledger = ledger,
+            activeMonth = activeMonth,
+            memberStats = memberStats,
+            onClose = { showMonthlyReport = false },
+            onToast = onToast
+        )
+    }
+
+    val targetForTransfer = transferTargetMember
+    if (targetForTransfer != null) {
+        TransferGroupOwnerDialog(
+            groupName = group.name,
+            targetMemberName = targetForTransfer.name,
+            targetAvatarId = targetForTransfer.avatarId,
+            onClose = { transferTargetMember = null },
+            onConfirm = {
+                val uid = targetForTransfer.uid
+                transferTargetMember = null
+                onTransferOwnership(uid)
             }
         )
     }

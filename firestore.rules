@@ -210,7 +210,7 @@ service cloud.firestore {
           'name', 'emoji', 'tone', 'description', 'ownerId', 'inviteCode',
           'memberUids', 'memberNames', 'memberAvatars',
           'latestMonthKey', 'latestIncomeTotal', 'latestExpenseTotal',
-          'createdAt', 'updatedAt'
+          'monthlyBudget', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyString(data.name, 50)
         && isNonEmptyString(data.emoji, 12)
@@ -225,6 +225,7 @@ service cloud.firestore {
         && isValidMonthKey(data.latestMonthKey)
         && data.latestIncomeTotal is int && data.latestIncomeTotal >= 0 && data.latestIncomeTotal <= 10000000000000
         && data.latestExpenseTotal is int && data.latestExpenseTotal >= 0 && data.latestExpenseTotal <= 10000000000000
+        && (!('monthlyBudget' in data) || (data.monthlyBudget is int && data.monthlyBudget >= 0 && data.monthlyBudget <= 10000000000000))
         && isValidTimestamp(data.updatedAt);
     }
 
@@ -243,30 +244,41 @@ service cloud.firestore {
         && isValidTimestamp(data.createdAt);
     }
 
-    function isGroupImmutableUnchanged() {
-      return incoming().ownerId == existing().ownerId
-        && incoming().inviteCode == existing().inviteCode
+    function isGroupCoreImmutableUnchanged() {
+      return incoming().inviteCode == existing().inviteCode
         && incoming().createdAt == existing().createdAt;
     }
 
-    // Existing member updates metadata, own display info, or latest totals (owner can edit name/emoji/tone/description)
+    // Existing member updates metadata, own display info, or latest totals (owner can edit name/emoji/tone/description/monthlyBudget)
     function isValidGroupMemberUpdate() {
       let changed = incoming().diff(existing()).affectedKeys();
-      return request.auth.uid in existing().memberUids
+      return incoming().ownerId == existing().ownerId
+        && request.auth.uid in existing().memberUids
         && incoming().memberUids == existing().memberUids
         && (
           (request.auth.uid == existing().ownerId
-            && changed.hasOnly(['name', 'emoji', 'tone', 'description', 'memberNames', 'memberAvatars', 'latestMonthKey', 'latestIncomeTotal', 'latestExpenseTotal', 'updatedAt']))
+            && changed.hasOnly(['name', 'emoji', 'tone', 'description', 'monthlyBudget', 'memberNames', 'memberAvatars', 'latestMonthKey', 'latestIncomeTotal', 'latestExpenseTotal', 'updatedAt']))
           || (changed.hasOnly(['memberNames', 'memberAvatars', 'latestMonthKey', 'latestIncomeTotal', 'latestExpenseTotal', 'updatedAt'])
             && incoming().memberNames.diff(existing().memberNames).affectedKeys().hasOnly([request.auth.uid])
             && incoming().memberAvatars.diff(existing().memberAvatars).affectedKeys().hasOnly([request.auth.uid]))
         );
     }
 
+    // Current group owner transfers ownership to another existing group member
+    function isValidGroupOwnerTransferUpdate() {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return request.auth.uid == existing().ownerId
+        && changed.hasOnly(['ownerId', 'updatedAt'])
+        && incoming().memberUids == existing().memberUids
+        && incoming().ownerId != existing().ownerId
+        && incoming().ownerId in existing().memberUids;
+    }
+
     // New user joins via a valid existing invite code doc
     function isValidGroupJoinUpdate() {
       let changed = incoming().diff(existing()).affectedKeys();
-      return !(request.auth.uid in existing().memberUids)
+      return incoming().ownerId == existing().ownerId
+        && !(request.auth.uid in existing().memberUids)
         && exists(/databases/$(database)/documents/groupInvites/$(existing().inviteCode))
         && changed.hasOnly(['memberUids', 'memberNames', 'memberAvatars', 'updatedAt'])
         && request.auth.uid in incoming().memberUids
@@ -283,7 +295,8 @@ service cloud.firestore {
     // Non-owner member voluntarily leaves the group
     function isValidGroupLeaveUpdate() {
       let changed = incoming().diff(existing()).affectedKeys();
-      return (request.auth.uid in existing().memberUids)
+      return incoming().ownerId == existing().ownerId
+        && (request.auth.uid in existing().memberUids)
         && request.auth.uid != existing().ownerId
         && changed.hasOnly(['memberUids', 'memberNames', 'memberAvatars', 'updatedAt'])
         && !(request.auth.uid in incoming().memberUids)
@@ -300,10 +313,11 @@ service cloud.firestore {
       allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
       allow create: if isSignedIn() && isValidId(groupId) && isValidGroupCreate();
       allow update: if isSignedIn()
-        && isGroupImmutableUnchanged()
+        && isGroupCoreImmutableUnchanged()
         && isValidGroupSchema(incoming())
         && (
           isValidGroupMemberUpdate()
+          || isValidGroupOwnerTransferUpdate()
           || isValidGroupJoinUpdate()
           || isValidGroupLeaveUpdate()
         );
@@ -348,10 +362,15 @@ service cloud.firestore {
         && request.auth.uid == existing().ownerId
         && incoming().keys().hasOnly(['groupId', 'groupName', 'emoji', 'ownerId', 'createdAt'])
         && incoming().groupId == existing().groupId
-        && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && isNonEmptyString(incoming().groupName, 50)
-        && isNonEmptyString(incoming().emoji, 12);
+        && isNonEmptyString(incoming().emoji, 12)
+        && (
+          incoming().ownerId == existing().ownerId
+          || (isNonEmptyString(incoming().ownerId, 64)
+              && exists(/databases/$(database)/documents/groups/$(existing().groupId))
+              && incoming().ownerId in get(/databases/$(database)/documents/groups/$(existing().groupId)).data.memberUids)
+        );
       allow delete: if isSignedIn() && request.auth.uid == existing().ownerId;
     }
 

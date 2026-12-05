@@ -18,6 +18,7 @@ import com.example.model.TabPage
 import com.example.model.UserProfile
 import com.example.model.WorkspaceState
 import com.example.model.normalizeGroupCode
+import com.example.util.formatToman
 import com.example.util.getCurrentJalaliDay
 import com.example.util.getCurrentJalaliMonthKey
 import com.example.util.isValidMonthKey
@@ -279,6 +280,11 @@ class JoghdViewModel(
             showToast("اول یک دسته بساز تا هزینه‌هات رو در اون ثبت کنی.")
             return
         }
+        if (groups.value.isEmpty()) {
+            _showCreateGroup.value = true
+            showToast("اول یک گروه بساز (یا عضو یک گروه شو) تا مخارج رو در اون ثبت کنی.")
+            return
+        }
         _expenseModalState.value = ExpenseModalState(
             open = true,
             defaultCategoryId = defaultCategoryId ?: ws.categories.first().id,
@@ -400,6 +406,7 @@ class JoghdViewModel(
 
     fun saveExpense(
         categoryId: String,
+        groupId: String? = null,
         title: String,
         amount: Long,
         paymentMethod: PaymentMethod,
@@ -409,20 +416,27 @@ class JoghdViewModel(
     ) {
         val ws = currentWorkspaceOrNull() ?: return
         val editing = _expenseModalState.value.editing
-        val catName = ws.categories.firstOrNull { it.id == categoryId }?.name ?: "دسته"
-        viewModelScope.launch {
-            val result = if (editing != null) {
-                repo.updateExpense(
-                    expenseId = editing.id,
-                    categoryId = categoryId,
-                    title = title,
-                    amount = amount,
-                    paymentMethod = paymentMethod,
-                    expenseType = expenseType,
-                    dayOfMonth = dayOfMonth,
-                    note = note
-                )
-            } else {
+        val targetCat = ws.categories.firstOrNull { it.id == categoryId } ?: ws.categories.firstOrNull()
+        val catName = targetCat?.name ?: "دسته"
+        val catEmoji = targetCat?.emoji ?: "🧾"
+
+        if (editing == null) {
+            val targetGroup = groups.value.firstOrNull { it.id == groupId } ?: groups.value.firstOrNull()
+            if (targetGroup == null) {
+                _showCreateGroup.value = true
+                showToast("ساخت و انتخاب گروه برای ثبت هزینه اجباری است.", true)
+                return
+            }
+            val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+            val personalNote = buildString {
+                append("گروه ${targetGroup.name}")
+                if (cleanedNote != null) {
+                    append(" · ")
+                    append(cleanedNote)
+                }
+            }.take(240)
+
+            viewModelScope.launch {
                 repo.addExpense(
                     categoryId = categoryId,
                     categoryName = catName,
@@ -432,13 +446,55 @@ class JoghdViewModel(
                     paymentMethod = paymentMethod,
                     expenseType = expenseType,
                     dayOfMonth = dayOfMonth,
-                    note = note
+                    note = personalNote
                 )
+                    .onSuccess {
+                        val sharedExpense = SharedExpense(
+                            id = "",
+                            title = title.trim().take(80),
+                            amount = amount,
+                            categoryEmoji = catEmoji,
+                            categoryLabel = catName,
+                            paidByUid = currentUserId,
+                            paidByName = ws.profile.name,
+                            paymentMethod = paymentMethod,
+                            dayOfMonth = dayOfMonth,
+                            note = cleanedNote,
+                            createdAtMillis = System.currentTimeMillis()
+                        )
+                        val groupResult = repo.saveSharedExpense(
+                            groupId = targetGroup.id,
+                            monthKey = ws.activeMonth,
+                            expense = sharedExpense
+                        )
+                        closeExpenseModal()
+                        if (groupResult.isSuccess) {
+                            showToast("هزینه در دسته «$catName» و گروه «${targetGroup.name}» ثبت شد.")
+                        } else {
+                            showToast("هزینه در دسته «$catName» ثبت شد اما ثبت در گروه «${targetGroup.name}» نیاز به اتصال اینترنت دارد.")
+                        }
+                    }
+                    .onFailure {
+                        showToast(toUserMessage(it, "ثبت هزینه ناموفق بود."), true)
+                    }
             }
-            result
+            return
+        }
+
+        viewModelScope.launch {
+            repo.updateExpense(
+                expenseId = editing.id,
+                categoryId = categoryId,
+                title = title,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                expenseType = expenseType,
+                dayOfMonth = dayOfMonth,
+                note = note
+            )
                 .onSuccess {
                     closeExpenseModal()
-                    showToast(if (editing != null) "تغییرات هزینه ذخیره شد." else "هزینه جدید ثبت شد.")
+                    showToast("تغییرات هزینه ذخیره شد.")
                 }
                 .onFailure {
                     showToast(toUserMessage(it, "ثبت هزینه ناموفق بود."), true)
@@ -501,7 +557,9 @@ class JoghdViewModel(
         name: String,
         emoji: String,
         tone: CategoryTone,
-        description: String?
+        description: String?,
+        monthlyBudget: Long = 0L,
+        navigateAfterCreate: Boolean = true
     ) {
         val ws = currentWorkspaceOrNull() ?: return
         viewModelScope.launch {
@@ -512,12 +570,15 @@ class JoghdViewModel(
                 description = description,
                 activeMonth = ws.activeMonth,
                 creatorName = ws.profile.name,
-                creatorAvatarId = ws.profile.avatarId
+                creatorAvatarId = ws.profile.avatarId,
+                monthlyBudget = monthlyBudget
             )
                 .onSuccess { created ->
                     _showCreateGroup.value = false
-                    _activeTab.value = TabPage.GROUPS
-                    openGroup(created.id)
+                    if (navigateAfterCreate) {
+                        _activeTab.value = TabPage.GROUPS
+                        openGroup(created.id)
+                    }
                     showToast("گروه «${created.name}» ساخته شد! کد عضویت: ${created.inviteCode}")
                 }
                 .onFailure {
@@ -567,12 +628,40 @@ class JoghdViewModel(
         name: String,
         emoji: String,
         tone: CategoryTone,
-        description: String?
+        description: String?,
+        monthlyBudget: Long = group.monthlyBudget
     ) {
         viewModelScope.launch {
-            repo.updateSharedGroupInfo(group, name, emoji, tone, description)
+            repo.updateSharedGroupInfo(group, name, emoji, tone, description, monthlyBudget)
                 .onSuccess { showToast("تنظیمات گروه ذخیره شد.") }
                 .onFailure { showToast(toUserMessage(it, "به‌روزرسانی گروه ناموفق بود."), true) }
+        }
+    }
+
+    fun updateGroupMonthlyBudget(group: SharedGroup, monthlyBudget: Long) {
+        viewModelScope.launch {
+            repo.updateSharedGroupMonthlyBudget(group.id, monthlyBudget)
+                .onSuccess {
+                    if (monthlyBudget > 0L) {
+                        showToast("سقف مخارج ماهانه گروه روی ${formatToman(monthlyBudget)} تومان تنظیم شد.")
+                    } else {
+                        showToast("سقف مخارج ماهانه گروه برداشته شد.")
+                    }
+                }
+                .onFailure { showToast(toUserMessage(it, "ذخیره سقف مخارج گروه ناموفق بود."), true) }
+        }
+    }
+
+    fun transferGroupOwnership(group: SharedGroup, newOwnerUid: String) {
+        val targetName = group.memberNames[newOwnerUid] ?: "عضو انتخاب‌شده"
+        viewModelScope.launch {
+            repo.transferGroupOwnership(group, newOwnerUid)
+                .onSuccess {
+                    showToast("مدیریت گروه «${group.name}» به «$targetName» منتقل شد.")
+                }
+                .onFailure {
+                    showToast(toUserMessage(it, "انتقال مدیریت گروه ناموفق بود."), true)
+                }
         }
     }
 
@@ -783,6 +872,7 @@ class JoghdViewModel(
 
     fun recordSmsWithdrawal(
         categoryId: String,
+        groupId: String,
         bankName: String,
         reason: String,
         amount: Long,
@@ -806,13 +896,29 @@ class JoghdViewModel(
             showToast(msg, true)
             return
         }
+        val targetGroup = groups.value.firstOrNull { it.id == groupId } ?: groups.value.firstOrNull()
+        if (targetGroup == null) {
+            val msg = "ابتدا یک گروه بساز و مشخص کن این خرج برای کدام گروه است."
+            onError(msg)
+            showToast(msg, true)
+            return
+        }
+        val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
         val combinedNote = buildString {
-            append("پیامک $bankName")
-            note?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            append("پیامک $bankName · گروه ${targetGroup.name}")
+            if (cleanedNote != null) {
                 append(" · ")
-                append(it)
+                append(cleanedNote)
             }
         }.take(240)
+        val groupNote = buildString {
+            append("پیامک $bankName")
+            if (cleanedNote != null) {
+                append(" · ")
+                append(cleanedNote)
+            }
+        }.take(240)
+        val dayOfMonth = getCurrentJalaliDay()
 
         viewModelScope.launch {
             repo.addExpense(
@@ -823,12 +929,34 @@ class JoghdViewModel(
                 amount = amount,
                 paymentMethod = paymentMethod,
                 expenseType = expenseType,
-                dayOfMonth = getCurrentJalaliDay(),
+                dayOfMonth = dayOfMonth,
                 note = combinedNote
             )
                 .onSuccess {
+                    val sharedExpense = SharedExpense(
+                        id = "",
+                        title = reason.trim().take(80),
+                        amount = amount,
+                        categoryEmoji = targetCat.emoji,
+                        categoryLabel = targetCat.name,
+                        paidByUid = currentUserId,
+                        paidByName = ws.profile.name,
+                        paymentMethod = paymentMethod,
+                        dayOfMonth = dayOfMonth,
+                        note = groupNote,
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                    val groupResult = repo.saveSharedExpense(
+                        groupId = targetGroup.id,
+                        monthKey = ws.activeMonth,
+                        expense = sharedExpense
+                    )
                     onSuccess()
-                    showToast("برداشت $bankName در دسته «${targetCat.name}» ثبت شد.")
+                    if (groupResult.isSuccess) {
+                        showToast("برداشت $bankName در دسته «${targetCat.name}» و گروه «${targetGroup.name}» ثبت شد.")
+                    } else {
+                        showToast("برداشت $bankName در دسته «${targetCat.name}» ثبت شد اما ثبت در گروه «${targetGroup.name}» نیاز به اتصال اینترنت دارد.")
+                    }
                 }
                 .onFailure {
                     val msg = toUserMessage(it, "ثبت برداشت بانکی ناموفق بود.")

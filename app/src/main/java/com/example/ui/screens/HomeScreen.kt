@@ -121,6 +121,7 @@ fun HomeScreen(
     activeReminderCount: Int = 0,
     nextUpcomingReminder: PaymentReminder? = null,
     pendingSmsTransactions: List<PendingBankTransaction> = emptyList(),
+    hasGroups: Boolean = true,
     onChangeMonth: (String) -> Unit,
     onCopyPrevRecurring: () -> Unit,
     onDismissReminder: () -> Unit,
@@ -132,6 +133,8 @@ fun HomeScreen(
     onOpenAllActivities: () -> Unit,
     onAddExpense: (String?) -> Unit,
     onAddCategory: () -> Unit,
+    onCreateGroup: () -> Unit = {},
+    onJoinGroup: () -> Unit = {},
     onOpenMonthlyReceipt: () -> Unit
 ) {
     val moodInfo = moodPresentation(summary.mood)
@@ -596,6 +599,99 @@ fun HomeScreen(
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("ساخت اولین دسته", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            } else if (!hasGroups) {
+                // Mandatory first-group setup state (mirrors mandatory first-category setup)
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp, horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(196.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to LavenderEmptyGlow,
+                                            0.74f to BgPage,
+                                            1.0f to BgPage
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            OwlMascotImage(
+                                drawableRes = R.drawable.owl_healthy,
+                                contentDescription = "جغد منتظر اولین گروه",
+                                radialFeather = true,
+                                modifier = Modifier.size(176.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = "اولین گروهت رو بساز!",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Ink,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "برای ثبت هر رسید پرداختی و مشخص کردن اینکه جز مخارج کدام گروه است، ساخت یک گروه (یا عضویت با کد گروه) اجباری است.",
+                            fontSize = 14.sp,
+                            lineHeight = 24.sp,
+                            color = InkBody,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Button(
+                            onClick = onCreateGroup,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                            modifier = Modifier
+                                .widthIn(max = 320.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .testTag("home_create_first_group_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("ساخت اولین گروه", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = SurfaceWhite,
+                            modifier = Modifier
+                                .widthIn(max = 320.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(onClick = onJoinGroup)
+                                .testTag("home_join_first_group_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
+                                Text(
+                                    text = "یا عضویت در گروه با کد دعوت",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Violet
+                                )
+                            }
                         }
                     }
                 }

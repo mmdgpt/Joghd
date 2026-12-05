@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -14,14 +15,20 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val VazirmatnFontFamily = FontFamily(
-    Font(R.font.vazirmatn, FontWeight.Normal),
-    Font(R.font.vazirmatn, FontWeight.Medium),
-    Font(R.font.vazirmatn, FontWeight.SemiBold),
-    Font(R.font.vazirmatn, FontWeight.Bold),
-    Font(R.font.vazirmatn, FontWeight.ExtraBold),
-    Font(R.font.vazirmatn, FontWeight.Black)
+val VazirFontFamily = FontFamily(
+    Font(R.font.vazir_thin, FontWeight.Thin),
+    Font(R.font.vazir_light, FontWeight.ExtraLight),
+    Font(R.font.vazir_light, FontWeight.Light),
+    Font(R.font.vazir_regular, FontWeight.Normal),
+    Font(R.font.vazir_medium, FontWeight.Medium),
+    Font(R.font.vazir_bold, FontWeight.SemiBold),
+    Font(R.font.vazir_bold, FontWeight.Bold),
+    Font(R.font.vazir_bold, FontWeight.ExtraBold),
+    Font(R.font.vazir_bold, FontWeight.Black)
 )
+
+// Backwards-compatible alias pointing to VazirFontFamily
+val VazirmatnFontFamily: FontFamily = VazirFontFamily
 
 private val JoghdColorScheme = lightColorScheme(
     primary = Violet,
@@ -48,89 +55,103 @@ private val JoghdColorScheme = lightColorScheme(
 
 val JoghdTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Black,
         fontSize = 34.sp,
         lineHeight = 44.sp,
         color = Ink
     ),
+    displayMedium = TextStyle(
+        fontFamily = VazirFontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 30.sp,
+        lineHeight = 40.sp,
+        color = Ink
+    ),
+    displaySmall = TextStyle(
+        fontFamily = VazirFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 38.sp,
+        color = Ink
+    ),
     headlineLarge = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 26.sp,
         lineHeight = 36.sp,
         color = Ink
     ),
     headlineMedium = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 22.sp,
         lineHeight = 30.sp,
         color = Ink
     ),
     headlineSmall = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 19.sp,
         lineHeight = 26.sp,
         color = Ink
     ),
     titleLarge = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 18.sp,
         lineHeight = 26.sp,
         color = Ink
     ),
     titleMedium = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 15.sp,
         lineHeight = 22.sp,
         color = Ink
     ),
     titleSmall = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         color = Ink
     ),
     bodyLarge = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 24.sp,
         color = Ink
     ),
     bodyMedium = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 22.sp,
         color = InkSoft
     ),
     bodySmall = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 18.sp,
         color = InkSoft
     ),
     labelLarge = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = VazirmatnFontFamily,
+        fontFamily = VazirFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp
@@ -142,8 +163,12 @@ fun JoghdTheme(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
             colorScheme = JoghdColorScheme,
-            typography = JoghdTypography,
-            content = content
-        )
+            typography = JoghdTypography
+        ) {
+            ProvideTextStyle(
+                value = TextStyle(fontFamily = VazirFontFamily),
+                content = content
+            )
+        }
     }
 }

@@ -195,6 +195,7 @@ data class SharedGroupDoc(
     val latestMonthKey: String = "",
     val latestIncomeTotal: Long = 0L,
     val latestExpenseTotal: Long = 0L,
+    val monthlyBudget: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -212,6 +213,7 @@ data class SharedGroupDoc(
         latestMonthKey = latestMonthKey,
         latestIncomeTotal = latestIncomeTotal.coerceAtLeast(0L),
         latestExpenseTotal = latestExpenseTotal.coerceAtLeast(0L),
+        monthlyBudget = monthlyBudget.coerceAtLeast(0L),
         createdAt = createdAt.toIsoString()
     )
 }

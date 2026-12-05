@@ -866,7 +866,8 @@ class FirestoreRepository(context: Context) {
         description: String?,
         activeMonth: String,
         creatorName: String,
-        creatorAvatarId: Int
+        creatorAvatarId: Int,
+        monthlyBudget: Long = 0L
     ): Result<SharedGroup> = runCatching {
         val uid = requireUserId()
         val groupId = newDocId("grp")
@@ -875,6 +876,7 @@ class FirestoreRepository(context: Context) {
         val cleanEmoji = emoji.trim().take(12).ifEmpty { "🏡" }
         val cleanCreatorName = creatorName.trim().take(60).ifEmpty { "کاربر جغد" }
         val safeAvatar = creatorAvatarId.coerceIn(1, 9)
+        val safeMonthlyBudget = monthlyBudget.coerceIn(0L, 10_000_000_000_000L)
         val validMonth = if (isValidMonthKey(activeMonth)) activeMonth else getCurrentJalaliMonthKey()
 
         val groupData = buildMap<String, Any> {
@@ -890,6 +892,7 @@ class FirestoreRepository(context: Context) {
             put("latestMonthKey", validMonth)
             put("latestIncomeTotal", 0L)
             put("latestExpenseTotal", 0L)
+            put("monthlyBudget", safeMonthlyBudget)
             put("createdAt", FieldValue.serverTimestamp())
             put("updatedAt", FieldValue.serverTimestamp())
         }
@@ -925,6 +928,7 @@ class FirestoreRepository(context: Context) {
             latestMonthKey = validMonth,
             latestIncomeTotal = 0L,
             latestExpenseTotal = 0L,
+            monthlyBudget = safeMonthlyBudget,
             createdAt = ""
         )
     }
@@ -992,15 +996,18 @@ class FirestoreRepository(context: Context) {
         name: String,
         emoji: String,
         tone: CategoryTone,
-        description: String?
+        description: String?,
+        monthlyBudget: Long = group.monthlyBudget
     ): Result<Unit> = runCatching {
         requireUserId()
         val cleanName = name.trim().take(50)
         val cleanEmoji = emoji.trim().take(12).ifEmpty { "🏡" }
+        val safeMonthlyBudget = monthlyBudget.coerceIn(0L, 10_000_000_000_000L)
         val updates = mutableMapOf<String, Any>(
             "name" to cleanName,
             "emoji" to cleanEmoji,
             "tone" to tone.wireKey,
+            "monthlyBudget" to safeMonthlyBudget,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         val cleanDesc = description?.trim()?.take(140)
@@ -1023,6 +1030,54 @@ class FirestoreRepository(context: Context) {
             batch.commit().await()
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "groups/${group.id}")
+        }
+    }
+
+    suspend fun updateSharedGroupMonthlyBudget(
+        groupId: String,
+        monthlyBudget: Long
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val safeCap = monthlyBudget.coerceIn(0L, 10_000_000_000_000L)
+        val path = "groups/$groupId"
+        try {
+            groupsCol().document(groupId).update(
+                mapOf(
+                    "monthlyBudget" to safeCap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+        }
+    }
+
+    suspend fun transferGroupOwnership(
+        group: SharedGroup,
+        newOwnerUid: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(uid == group.ownerId) { "فقط مدیر فعلی گروه می‌تواند مدیریت را منتقل کند." }
+        require(newOwnerUid != uid) { "شما هم‌اکنون مدیر این گروه هستید." }
+        require(newOwnerUid in group.memberUids) { "کاربر انتخاب‌شده عضو این گروه نیست." }
+
+        val path = "groups/${group.id}"
+        val batch = db.batch()
+        batch.update(
+            groupsCol().document(group.id),
+            mapOf(
+                "ownerId" to newOwnerUid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.update(
+            groupInvitesCol().document(group.inviteCode),
+            mapOf("ownerId" to newOwnerUid)
+        )
+        try {
+            batch.commit().await()
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
         }
     }
 

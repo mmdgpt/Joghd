@@ -111,6 +111,7 @@
         "latestMonthKey": { "type": "string" },
         "latestIncomeTotal": { "type": "integer" },
         "latestExpenseTotal": { "type": "integer" },
+        "monthlyBudget": { "type": "integer", "description": "Optional shared monthly spending cap in Tomans (0 means no cap)" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

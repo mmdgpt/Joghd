@@ -87,14 +87,21 @@ import kotlinx.coroutines.launch
 fun GroupFormDialog(
     existing: SharedGroup? = null,
     onClose: () -> Unit,
-    onSave: (name: String, emoji: String, tone: CategoryTone, description: String?) -> Unit
+    onSave: (name: String, emoji: String, tone: CategoryTone, description: String?, monthlyBudget: Long) -> Unit
 ) {
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var emoji by remember { mutableStateOf(existing?.emoji ?: GROUP_EMOJI_CHOICES.first().emoji) }
     var tone by remember { mutableStateOf(existing?.tone ?: GROUP_EMOJI_CHOICES.first().tone) }
     var description by remember { mutableStateOf(existing?.description.orEmpty()) }
+    var monthlyBudgetText by remember {
+        mutableStateOf(
+            if (existing != null && existing.monthlyBudget > 0L) toPersianDigits(existing.monthlyBudget) else ""
+        )
+    }
 
-    val canSave = name.trim().length >= 2
+    val parsedMonthlyBudget = if (monthlyBudgetText.trim().isEmpty()) 0L else parseAmountInput(monthlyBudgetText)
+    val budgetInvalid = parsedMonthlyBudget == null || parsedMonthlyBudget < 0L
+    val canSave = name.trim().length >= 2 && !budgetInvalid
 
     Dialog(
         onDismissRequest = onClose,
@@ -184,6 +191,37 @@ fun GroupFormDialog(
                 }
 
                 Column {
+                    Text("سقف مخارج ماهانه مشترک (تومان - اختیاری)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    JoghdTextField(
+                        value = monthlyBudgetText,
+                        onValueChange = { monthlyBudgetText = it },
+                        placeholder = "مثلاً ۲۰,۰۰۰,۰۰۰ (یا خالی برای بدون سقف)",
+                        isLtr = true,
+                        isError = budgetInvalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.testTag("group_monthly_budget_input")
+                    )
+                    if (!budgetInvalid && (parsedMonthlyBudget ?: 0L) > 0L) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "سقف ماهانه: ${formatToman(parsedMonthlyBudget!!)} تومان",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Violet
+                        )
+                    } else if (budgetInvalid) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "مبلغ سقف مخارج را با عدد صحیح وارد کن.",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BadRed
+                        )
+                    }
+                }
+
+                Column {
                     Text("توضیحات کوتاه (اختیاری)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(modifier = Modifier.height(6.dp))
                     JoghdTextField(
@@ -197,7 +235,13 @@ fun GroupFormDialog(
                 Button(
                     onClick = {
                         if (!canSave) return@Button
-                        onSave(name.trim(), emoji, tone, description.trim().ifEmpty { null })
+                        onSave(
+                            name.trim(),
+                            emoji,
+                            tone,
+                            description.trim().ifEmpty { null },
+                            parsedMonthlyBudget ?: 0L
+                        )
                     },
                     enabled = canSave,
                     shape = RoundedCornerShape(18.dp),
@@ -822,3 +866,194 @@ fun SharedExpenseFormDialog(
         }
     }
 }
+
+@Composable
+fun GroupBudgetCapDialog(
+    currentCap: Long,
+    onClose: () -> Unit,
+    onSave: (Long) -> Unit
+) {
+    var capText by remember(currentCap) {
+        mutableStateOf(if (currentCap > 0L) toPersianDigits(currentCap) else "")
+    }
+    val parsedCap = if (capText.trim().isEmpty()) 0L else parseAmountInput(capText)
+    val invalid = parsedCap == null || parsedCap < 0L
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(30.dp),
+            color = SurfaceWhite,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "سقف مخارج ماهانه مشترک",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Ink
+                    )
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(BgPage)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "بستن", tint = Ink)
+                    }
+                }
+
+                Text(
+                    text = "حداکثر مبلغ مجاز برای مخارج مشترک ماهانه این گروه را مشخص کن تا وضعیت مصرف و هشدار نزدیک شدن به سقف برای همه اعضا نمایش داده شود.",
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = InkSoft
+                )
+
+                Column {
+                    Text("مبلغ سقف ماهانه (تومان)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    JoghdTextField(
+                        value = capText,
+                        onValueChange = { capText = it },
+                        placeholder = "مثلاً ۲۵,۰۰۰,۰۰۰",
+                        isLtr = true,
+                        isError = invalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.testTag("group_budget_cap_input")
+                    )
+                    if (!invalid && (parsedCap ?: 0L) > 0L) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "سقف انتخابی: ${formatToman(parsedCap!!)} تومان در ماه",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Violet
+                        )
+                    } else if (invalid) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "لطفاً یک عدد معتبر وارد کن.",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BadRed
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (invalid) return@Button
+                        onSave(parsedCap ?: 0L)
+                    },
+                    enabled = !invalid,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("group_budget_cap_save_button")
+                ) {
+                    Text("ذخیره سقف مخارج", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                }
+
+                if (currentCap > 0L) {
+                    OutlinedButton(
+                        onClick = { onSave(0L) },
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, BadBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("group_budget_cap_clear_button")
+                    ) {
+                        Text("حذف سقف مخارج", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BadRed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TransferGroupOwnerDialog(
+    groupName: String,
+    targetMemberName: String,
+    targetAvatarId: Int,
+    onClose: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = SurfaceWhite,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OwlAvatar(avatarId = targetAvatarId, size = OwlAvatarSize.LG)
+
+                Text(
+                    text = "انتقال مدیریت گروه به «$targetMemberName»؟",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Ink,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "با انتقال مدیریت گروه «$groupName»، از این پس «$targetMemberName» مدیر گروه خواهد بود و دسترسی ویرایش تنظیمات، تعیین سقف مخارج ماهانه و حذف گروه را خواهد داشت. شما به‌عنوان عضو عادی در گروه باقی می‌مانید.",
+                    fontSize = 13.sp,
+                    lineHeight = 21.sp,
+                    color = InkSoft,
+                    textAlign = TextAlign.Center
+                )
+
+                Button(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("confirm_transfer_owner_button")
+                ) {
+                    Text("بله، مدیریت منتقل شود", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                }
+
+                OutlinedButton(
+                    onClick = onClose,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, LineColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("انصراف", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+                }
+            }
+        }
+    }
+}
+
