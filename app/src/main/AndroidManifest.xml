@@ -35,6 +35,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.EndOfMonthReportReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notifications.BootReminderReceiver"
             android:exported="false">
             <intent-filter>

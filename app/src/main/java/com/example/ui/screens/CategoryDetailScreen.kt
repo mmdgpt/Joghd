@@ -63,6 +63,7 @@ import com.example.model.CategoryTone
 import com.example.model.Expense
 import com.example.model.ExpenseType
 import com.example.model.PaymentMethod
+import com.example.ui.components.JoghdAmountField
 import com.example.ui.components.JoghdTextField
 import com.example.ui.components.ProgressBarRounded
 import com.example.ui.components.SegmentedTabs
@@ -591,12 +592,11 @@ fun CategoryDetailScreen(
                                     Column {
                                         Text("سقف بودجه ماهانه (تومان)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                                         Spacer(modifier = Modifier.height(6.dp))
-                                        JoghdTextField(
+                                        JoghdAmountField(
                                             value = editBudget,
                                             onValueChange = { editBudget = it },
                                             placeholder = "۰",
-                                            isLtr = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                            modifier = Modifier.testTag("edit_category_budget_input")
                                         )
                                     }
 

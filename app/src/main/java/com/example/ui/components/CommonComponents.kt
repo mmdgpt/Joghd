@@ -53,8 +53,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +78,11 @@ import com.example.ui.theme.SegmentedBg
 import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.VazirmatnFontFamily
 import com.example.ui.theme.Violet
+import com.example.util.numberToPersianTomanWords
+import com.example.util.parseAmountInput
+import com.example.util.sanitizeAmountDigits
+import com.example.util.toEnglishDigits
+import com.example.util.toPersianDigits
 import com.example.viewmodel.ToastMessage
 
 @Composable
@@ -267,6 +276,110 @@ fun JoghdTextField(
                 cursorColor = Violet
             )
         )
+    }
+}
+
+/**
+ * Formats a digit-only numeric string visually with Persian digits and thousand separators (٬)
+ * while maintaining exact cursor & selection offset mapping in both directions.
+ */
+object ThousandSeparatorVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        if (raw.isEmpty()) {
+            return TransformedText(AnnotatedString(""), OffsetMapping.Identity)
+        }
+        val ascii = toEnglishDigits(raw)
+        if (!ascii.all { it in '0'..'9' }) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+
+        val n = ascii.length
+        val sb = StringBuilder(n + n / 3)
+        val origToTrans = IntArray(n + 1)
+        val transToOrigList = ArrayList<Int>(n + n / 3 + 1)
+
+        for (i in 0 until n) {
+            if (i > 0 && (n - i) % 3 == 0) {
+                sb.append('٬')
+                transToOrigList.add(i)
+            }
+            origToTrans[i] = sb.length
+            sb.append(toPersianDigits(ascii[i].toString()))
+            transToOrigList.add(i)
+        }
+        origToTrans[n] = sb.length
+        transToOrigList.add(n)
+
+        val transformed = sb.toString()
+        val transLen = transformed.length
+
+        val offsetMapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int =
+                origToTrans[offset.coerceIn(0, n)]
+
+            override fun transformedToOriginal(offset: Int): Int =
+                transToOrigList[offset.coerceIn(0, transLen)]
+        }
+
+        return TransformedText(AnnotatedString(transformed), offsetMapping)
+    }
+}
+
+@Composable
+fun JoghdAmountField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    wordsColor: Color = Violet,
+    wordsPrefix: String = "",
+    wordsSuffix: String = "",
+    errorText: String? = null,
+    textStyle: TextStyle = TextStyle(
+        fontFamily = VazirmatnFontFamily,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = Ink
+    )
+) {
+    val parsed = parseAmountInput(value)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        JoghdTextField(
+            value = value,
+            onValueChange = { raw -> onValueChange(sanitizeAmountDigits(raw)) },
+            placeholder = placeholder,
+            isLtr = true,
+            isError = isError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            visualTransformation = ThousandSeparatorVisualTransformation,
+            textStyle = textStyle,
+            modifier = modifier
+        )
+        if (!errorText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = errorText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = BadRed,
+                lineHeight = 18.sp
+            )
+        } else if (parsed != null && parsed > 0L) {
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = buildString {
+                    if (wordsPrefix.isNotEmpty()) append(wordsPrefix)
+                    append(numberToPersianTomanWords(parsed))
+                    if (wordsSuffix.isNotEmpty()) append(wordsSuffix)
+                },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = wordsColor,
+                lineHeight = 19.sp
+            )
+        }
     }
 }
 

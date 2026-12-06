@@ -110,6 +110,73 @@ fun parseAmountInput(raw: String): Long? {
     return parsed
 }
 
+fun sanitizeAmountDigits(raw: String, maxDigits: Int = 14): String {
+    val asciiDigits = toEnglishDigits(raw).filter { it in '0'..'9' }.take(maxDigits)
+    if (asciiDigits.isEmpty()) return ""
+    val trimmed = asciiDigits.trimStart('0')
+    return if (trimmed.isEmpty()) "0" else trimmed
+}
+
+private val PERSIAN_ONES = arrayOf(
+    "", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه"
+)
+
+private val PERSIAN_TEENS = arrayOf(
+    "ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"
+)
+
+private val PERSIAN_TENS = arrayOf(
+    "", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"
+)
+
+private val PERSIAN_HUNDREDS = arrayOf(
+    "", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"
+)
+
+private val PERSIAN_SCALES = arrayOf(
+    "", "هزار", "میلیون", "میلیارد", "تریلیون"
+)
+
+private fun threeDigitsToPersianWords(n: Int): String {
+    val parts = mutableListOf<String>()
+    val h = n / 100
+    val rem = n % 100
+    if (h > 0) parts.add(PERSIAN_HUNDREDS[h])
+    when {
+        rem in 10..19 -> parts.add(PERSIAN_TEENS[rem - 10])
+        rem > 0 -> {
+            val t = rem / 10
+            val o = rem % 10
+            if (t > 0) parts.add(PERSIAN_TENS[t])
+            if (o > 0) parts.add(PERSIAN_ONES[o])
+        }
+    }
+    return parts.joinToString(" و ")
+}
+
+fun numberToPersianWords(number: Long): String {
+    if (number == 0L) return "صفر"
+    val isNegative = number < 0L
+    var remaining = abs(number)
+    val groups = mutableListOf<String>()
+    var scaleIndex = 0
+    while (remaining > 0L && scaleIndex < PERSIAN_SCALES.size) {
+        val chunk = (remaining % 1000L).toInt()
+        if (chunk > 0) {
+            val chunkWords = threeDigitsToPersianWords(chunk)
+            val scale = PERSIAN_SCALES[scaleIndex]
+            val segment = if (scale.isEmpty()) chunkWords else "$chunkWords $scale"
+            groups.add(segment)
+        }
+        remaining /= 1000L
+        scaleIndex++
+    }
+    val words = groups.reversed().joinToString(" و ")
+    return if (isNegative) "منفی $words" else words
+}
+
+fun numberToPersianTomanWords(amount: Long): String = "${numberToPersianWords(amount)} تومان"
+
 fun normalizeCardNumber(raw: String): String =
     toEnglishDigits(raw).filter { it.isDigit() }.take(16)
 
@@ -492,6 +559,57 @@ fun formatReminderCountdown(
         diffDays == 1L -> "فردا ساعت ${formatReminderTime(reminder.hour, reminder.minute)}"
         else -> "${toPersianDigits(diffDays)} روز دیگر"
     }
+}
+
+/**
+ * Computes the next trigger timestamp for the last day of a Jalali month at the given hour/minute.
+ * Returns Pair(triggerMillis, targetMonthKey "YYYY-MM").
+ */
+fun computeNextEndOfJalaliMonthTrigger(
+    nowMillis: Long = System.currentTimeMillis(),
+    hour: Int = 20,
+    minute: Int = 30
+): Pair<Long, String> {
+    val minFuture = nowMillis + 5_000L
+    val (curY, curM, _) = getCurrentJalaliDate(Date(nowMillis))
+    val lastDayThisMonth = daysInJalaliMonth(curY, curM)
+    val thisMonthMillis = jalaliDateTimeToMillis(curY, curM, lastDayThisMonth, hour, minute)
+    if (thisMonthMillis > minFuture) {
+        val key = String.format(Locale.US, "%04d-%02d", curY, curM)
+        return thisMonthMillis to key
+    }
+    val nextM = if (curM == 12) 1 else curM + 1
+    val nextY = if (curM == 12) curY + 1 else curY
+    val lastDayNextMonth = daysInJalaliMonth(nextY, nextM)
+    val nextMonthMillis = jalaliDateTimeToMillis(nextY, nextM, lastDayNextMonth, hour, minute)
+    val nextKey = String.format(Locale.US, "%04d-%02d", nextY, nextM)
+    return nextMonthMillis to nextKey
+}
+
+/**
+ * Formats the upcoming last day of the Jalali month as e.g. "۳۰ آذر ساعت ۲۰:۳۰".
+ */
+fun formatNextEndOfMonthScheduleLabel(
+    nowMillis: Long = System.currentTimeMillis(),
+    hour: Int = 20,
+    minute: Int = 30
+): String {
+    val (_, targetMonthKey) = computeNextEndOfJalaliMonthTrigger(nowMillis, hour, minute)
+    val parts = targetMonthKey.split("-")
+    val y = parts.getOrNull(0)?.toIntOrNull() ?: return getMonthLabel(targetMonthKey)
+    val m = parts.getOrNull(1)?.toIntOrNull() ?: return getMonthLabel(targetMonthKey)
+    val lastDay = daysInJalaliMonth(y, m)
+    val monthName = JALALI_MONTH_NAMES.getOrElse(m - 1) { "" }
+    return "${toPersianDigits(lastDay)} $monthName ساعت ${formatReminderTime(hour, minute)}"
+}
+
+/**
+ * Returns true if today is within the last 2 days of the current Jalali month.
+ */
+fun isNearEndOfJalaliMonth(date: Date = Date()): Boolean {
+    val (jy, jm, jd) = getCurrentJalaliDate(date)
+    val lastDay = daysInJalaliMonth(jy, jm)
+    return jd >= (lastDay - 1)
 }
 
 data class PasswordStrength(

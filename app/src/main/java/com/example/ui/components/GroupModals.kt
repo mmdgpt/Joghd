@@ -193,32 +193,14 @@ fun GroupFormDialog(
                 Column {
                     Text("سقف مخارج ماهانه مشترک (تومان - اختیاری)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(modifier = Modifier.height(6.dp))
-                    JoghdTextField(
+                    JoghdAmountField(
                         value = monthlyBudgetText,
                         onValueChange = { monthlyBudgetText = it },
-                        placeholder = "مثلاً ۲۰,۰۰۰,۰۰۰ (یا خالی برای بدون سقف)",
-                        isLtr = true,
+                        placeholder = "مثلاً ۲۰٬۰۰۰٬۰۰۰ (یا خالی برای بدون سقف)",
                         isError = budgetInvalid,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        errorText = if (budgetInvalid) "مبلغ سقف مخارج را با عدد صحیح وارد کن." else null,
                         modifier = Modifier.testTag("group_monthly_budget_input")
                     )
-                    if (!budgetInvalid && (parsedMonthlyBudget ?: 0L) > 0L) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "سقف ماهانه: ${formatToman(parsedMonthlyBudget!!)} تومان",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Violet
-                        )
-                    } else if (budgetInvalid) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "مبلغ سقف مخارج را با عدد صحیح وارد کن.",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BadRed
-                        )
-                    }
                 }
 
                 Column {
@@ -564,23 +546,13 @@ fun SharedIncomeFormDialog(
                 Column {
                     Text("مبلغ درآمد (تومان)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(modifier = Modifier.height(6.dp))
-                    JoghdTextField(
+                    JoghdAmountField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        placeholder = "مثلاً ۲۰,۰۰۰,۰۰۰",
-                        isLtr = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        placeholder = "مثلاً ۲۰٬۰۰۰٬۰۰۰",
+                        wordsColor = GoodGreen,
                         modifier = Modifier.testTag("shared_income_amount_input")
                     )
-                    if (parsedAmount != null && parsedAmount > 0L) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "+ ${formatToman(parsedAmount)} تومان به درآمد مشترک اضافه می‌شود",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GoodGreen
-                        )
-                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -734,23 +706,12 @@ fun SharedExpenseFormDialog(
                 Column {
                     Text("مبلغ هزینه (تومان)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(modifier = Modifier.height(6.dp))
-                    JoghdTextField(
+                    JoghdAmountField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        placeholder = "مثلاً ۱,۲۵۰,۰۰۰",
-                        isLtr = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        placeholder = "مثلاً ۱٬۲۵۰٬۰۰۰",
                         modifier = Modifier.testTag("shared_expense_amount_input")
                     )
-                    if (parsedAmount != null && parsedAmount > 0L) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "${formatToman(parsedAmount)} تومان",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Violet
-                        )
-                    }
                 }
 
                 Column {
@@ -926,32 +887,14 @@ fun GroupBudgetCapDialog(
                 Column {
                     Text("مبلغ سقف ماهانه (تومان)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Spacer(modifier = Modifier.height(6.dp))
-                    JoghdTextField(
+                    JoghdAmountField(
                         value = capText,
                         onValueChange = { capText = it },
-                        placeholder = "مثلاً ۲۵,۰۰۰,۰۰۰",
-                        isLtr = true,
+                        placeholder = "مثلاً ۲۵٬۰۰۰٬۰۰۰",
                         isError = invalid,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        errorText = if (invalid) "لطفاً یک عدد معتبر وارد کن." else null,
                         modifier = Modifier.testTag("group_budget_cap_input")
                     )
-                    if (!invalid && (parsedCap ?: 0L) > 0L) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "سقف انتخابی: ${formatToman(parsedCap!!)} تومان در ماه",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Violet
-                        )
-                    } else if (invalid) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "لطفاً یک عدد معتبر وارد کن.",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BadRed
-                        )
-                    }
                 }
 
                 Button(

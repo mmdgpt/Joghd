@@ -50,6 +50,7 @@ import com.example.data.GoogleSignInOutcome
 import com.example.model.ExpenseType
 import com.example.model.GroupMonthLedger
 import com.example.model.TabPage
+import com.example.notifications.MonthlyReportNotificationManager
 import com.example.notifications.ReminderNotificationManager
 import com.example.sms.BankSmsInboxSync
 import com.example.sms.PendingBankSmsStore
@@ -61,7 +62,7 @@ import com.example.ui.components.ExpenseFormDialog
 import com.example.ui.components.GroupFormDialog
 import com.example.ui.components.JoghdBottomNav
 import com.example.ui.components.JoinGroupDialog
-import com.example.ui.components.MonthlyReceiptDialog
+import com.example.ui.components.MonthlyWrapUpReportDialog
 import com.example.ui.components.PushIntroDialog
 import com.example.ui.components.ToastBanner
 import com.example.ui.screens.ActivityScreen
@@ -82,9 +83,12 @@ import com.example.ui.theme.Ink
 import com.example.ui.theme.InkSoft
 import com.example.ui.theme.JoghdTheme
 import com.example.ui.theme.Violet
+import com.example.util.MonthlyInsightAnalyzer
 import com.example.util.computeCategorySummary
 import com.example.util.computeMonthSummary
 import com.example.util.computeNextReminderTriggerMillis
+import com.example.util.getCurrentJalaliMonthKey
+import com.example.util.isValidMonthKey
 import com.example.util.parseIsoTimestampMillis
 import com.example.util.shiftJalaliMonth
 import com.example.viewmodel.JoghdViewModel
@@ -101,11 +105,13 @@ class MainActivity : ComponentActivity() {
 
     private val openRemindersTrigger = MutableStateFlow(false)
     private val pendingSmsIdTrigger = MutableStateFlow<String?>(null)
+    private val openMonthlyReportMonthTrigger = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         ReminderNotificationManager.ensureChannel(applicationContext)
+        MonthlyReportNotificationManager.ensureChannel(applicationContext)
         PendingBankSmsStore.refresh(applicationContext)
         handleIncomingIntent(intent)
 
@@ -124,7 +130,8 @@ class MainActivity : ComponentActivity() {
                 JoghdRoot(
                     activity = this,
                     openRemindersTrigger = openRemindersTrigger,
-                    pendingSmsIdTrigger = pendingSmsIdTrigger
+                    pendingSmsIdTrigger = pendingSmsIdTrigger,
+                    openMonthlyReportMonthTrigger = openMonthlyReportMonthTrigger
                 )
             }
         }
@@ -146,6 +153,12 @@ class MainActivity : ComponentActivity() {
             PendingBankSmsStore.refresh(applicationContext)
             pendingSmsIdTrigger.value = smsId
         }
+        if (intent.getBooleanExtra(MonthlyReportNotificationManager.EXTRA_OPEN_MONTHLY_REPORT, false)) {
+            val targetMonth = intent.getStringExtra(MonthlyReportNotificationManager.EXTRA_MONTHLY_REPORT_MONTH)
+                ?.takeIf { isValidMonthKey(it) }
+                ?: getCurrentJalaliMonthKey()
+            openMonthlyReportMonthTrigger.value = targetMonth
+        }
     }
 }
 
@@ -153,7 +166,8 @@ class MainActivity : ComponentActivity() {
 private fun JoghdRoot(
     activity: Activity,
     openRemindersTrigger: MutableStateFlow<Boolean>,
-    pendingSmsIdTrigger: MutableStateFlow<String?>
+    pendingSmsIdTrigger: MutableStateFlow<String?>,
+    openMonthlyReportMonthTrigger: MutableStateFlow<String?>
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -384,6 +398,7 @@ private fun JoghdRoot(
             viewModel = viewModel,
             openRemindersTrigger = openRemindersTrigger,
             pendingSmsIdTrigger = pendingSmsIdTrigger,
+            openMonthlyReportMonthTrigger = openMonthlyReportMonthTrigger,
             onOpenPermissionsSetup = {
                 refreshAllPermissions()
                 showPermissionsRevisit = true
@@ -391,6 +406,7 @@ private fun JoghdRoot(
             onSignOut = {
                 scope.launch {
                     ReminderNotificationManager.clearAllScheduled(context)
+                    MonthlyReportNotificationManager.clearOnSignOut(context)
                     GoogleAuthHelper.signOut(context)
                 }
             }
@@ -403,6 +419,7 @@ private fun JoghdAuthenticatedApp(
     viewModel: JoghdViewModel,
     openRemindersTrigger: MutableStateFlow<Boolean>,
     pendingSmsIdTrigger: MutableStateFlow<String?>,
+    openMonthlyReportMonthTrigger: MutableStateFlow<String?>,
     onOpenPermissionsSetup: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -426,13 +443,18 @@ private fun JoghdAuthenticatedApp(
     val detailExpenseId by viewModel.detailExpenseId.collectAsStateWithLifecycle()
     val showPushIntro by viewModel.showPushIntro.collectAsStateWithLifecycle()
     val showMonthlyReceipt by viewModel.showMonthlyReceipt.collectAsStateWithLifecycle()
+    val monthlyReportMonth by viewModel.monthlyReportMonth.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val pendingOpenReminders by openRemindersTrigger.collectAsStateWithLifecycle()
     val pendingSmsId by pendingSmsIdTrigger.collectAsStateWithLifecycle()
+    val pendingMonthlyReportMonth by openMonthlyReportMonthTrigger.collectAsStateWithLifecycle()
 
     val pendingSmsTransactions by PendingBankSmsStore.pendingTransactions.collectAsStateWithLifecycle()
     val smsAutoDetectEnabled by PendingBankSmsStore.autoDetectEnabled.collectAsStateWithLifecycle()
     var activeClassifySms by remember { mutableStateOf<PendingBankTransaction?>(null) }
+    var endOfMonthReportEnabled by remember {
+        mutableStateOf(MonthlyReportNotificationManager.isFeatureEnabled(context))
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(ReminderNotificationManager.hasNotificationPermission(context))
@@ -472,6 +494,14 @@ private fun JoghdAuthenticatedApp(
                 activeClassifySms = found
             }
             pendingSmsIdTrigger.value = null
+        }
+    }
+
+    LaunchedEffect(pendingMonthlyReportMonth) {
+        val targetMonth = pendingMonthlyReportMonth
+        if (!targetMonth.isNullOrBlank()) {
+            viewModel.openMonthlyReport(targetMonth)
+            openMonthlyReportMonthTrigger.value = null
         }
     }
 
@@ -674,11 +704,46 @@ private fun JoghdAuthenticatedApp(
                     ?.first
             }
 
+            val activeMonthReport = remember(
+                currentWorkspace.categories,
+                currentWorkspace.expenses,
+                currentWorkspace.activeMonth,
+                currentWorkspace.profile.monthlyBudget,
+                currentWorkspace.profile.name
+            ) {
+                MonthlyInsightAnalyzer.analyzeMonth(
+                    categories = currentWorkspace.categories,
+                    expenses = currentWorkspace.expenses,
+                    monthKey = currentWorkspace.activeMonth,
+                    monthlyBudgetCap = currentWorkspace.profile.monthlyBudget,
+                    userName = currentWorkspace.profile.name
+                )
+            }
+
             // Keep device AlarmManager alarms in sync with Firestore reminders and push preference
             LaunchedEffect(reminders, currentWorkspace.profile.pushEnabled) {
                 ReminderNotificationManager.syncAllReminders(
                     context = context.applicationContext,
                     reminders = reminders,
+                    pushEnabled = currentWorkspace.profile.pushEnabled
+                )
+            }
+
+            // Keep end-of-month Jalali wrap-up notification snapshot & alarm up to date
+            LaunchedEffect(
+                currentWorkspace.categories,
+                currentWorkspace.expenses,
+                currentWorkspace.profile.monthlyBudget,
+                currentWorkspace.profile.name,
+                currentWorkspace.profile.pushEnabled,
+                endOfMonthReportEnabled
+            ) {
+                MonthlyReportNotificationManager.syncSnapshotAndSchedule(
+                    context = context.applicationContext,
+                    categories = currentWorkspace.categories,
+                    expenses = currentWorkspace.expenses,
+                    monthlyBudgetCap = currentWorkspace.profile.monthlyBudget,
+                    userName = currentWorkspace.profile.name,
                     pushEnabled = currentWorkspace.profile.pushEnabled
                 )
             }
@@ -784,6 +849,7 @@ private fun JoghdAuthenticatedApp(
                                 nextUpcomingReminder = nextUpcomingReminder,
                                 pendingSmsTransactions = pendingSmsTransactions,
                                 hasGroups = groups.isNotEmpty(),
+                                monthlyReport = activeMonthReport,
                                 onChangeMonth = viewModel::changeMonth,
                                 onCopyPrevRecurring = viewModel::copyPrevMonthRecurring,
                                 onDismissReminder = { viewModel.dismissReminder(reminderId) },
@@ -797,7 +863,7 @@ private fun JoghdAuthenticatedApp(
                                 onAddCategory = { viewModel.setShowAddCategory(true) },
                                 onCreateGroup = { viewModel.setShowCreateGroup(true) },
                                 onJoinGroup = { viewModel.openJoinGroupModal() },
-                                onOpenMonthlyReceipt = { viewModel.setShowMonthlyReceipt(true) }
+                                onOpenMonthlyReceipt = { viewModel.openMonthlyReport(currentWorkspace.activeMonth) }
                             )
 
                             TabPage.GROUPS -> GroupsScreen(
@@ -834,9 +900,26 @@ private fun JoghdAuthenticatedApp(
                                 hasSmsPermission = hasSmsPermission,
                                 isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                                 pendingSmsCount = pendingSmsTransactions.size,
+                                endOfMonthReportEnabled = endOfMonthReportEnabled,
                                 onSaveProfile = viewModel::saveProfile,
                                 onOpenReminders = { viewModel.openRemindersScreen(true) },
                                 onOpenPushIntro = { viewModel.setShowPushIntro(true) },
+                                onToggleEndOfMonthReport = { enabled ->
+                                    endOfMonthReportEnabled = enabled
+                                    MonthlyReportNotificationManager.setFeatureEnabled(
+                                        context = context.applicationContext,
+                                        enabled = enabled,
+                                        pushEnabled = currentWorkspace.profile.pushEnabled || enabled
+                                    )
+                                    if (enabled && !hasNotificationPermission) {
+                                        requestNotificationPermission()
+                                    }
+                                    viewModel.showToast(
+                                        if (enabled) "اعلان گزارش پایان ماه فعال شد!"
+                                        else "اعلان گزارش پایان ماه غیرفعال شد."
+                                    )
+                                },
+                                onOpenMonthlyReport = { viewModel.openMonthlyReport(currentWorkspace.activeMonth) },
                                 onToggleSmsAutoDetect = toggleSmsAutoDetect,
                                 onOpenPermissionsSetup = onOpenPermissionsSetup,
                                 onClearAllData = viewModel::clearAllData,
@@ -922,11 +1005,29 @@ private fun JoghdAuthenticatedApp(
                 }
 
                 if (showMonthlyReceipt) {
-                    MonthlyReceiptDialog(
+                    val reportTargetMonth = monthlyReportMonth ?: currentWorkspace.activeMonth
+                    val modalReport = remember(
+                        currentWorkspace.categories,
+                        currentWorkspace.expenses,
+                        reportTargetMonth,
+                        currentWorkspace.profile.monthlyBudget,
+                        currentWorkspace.profile.name
+                    ) {
+                        MonthlyInsightAnalyzer.analyzeMonth(
+                            categories = currentWorkspace.categories,
+                            expenses = currentWorkspace.expenses,
+                            monthKey = reportTargetMonth,
+                            monthlyBudgetCap = currentWorkspace.profile.monthlyBudget,
+                            userName = currentWorkspace.profile.name
+                        )
+                    }
+                    MonthlyWrapUpReportDialog(
                         userName = currentWorkspace.profile.name,
-                        summary = monthSummary,
-                        onClose = { viewModel.setShowMonthlyReceipt(false) },
-                        onCopied = { viewModel.showToast("متن رسید ماهانه کپی شد.") }
+                        report = modalReport,
+                        endOfMonthNotifEnabled = endOfMonthReportEnabled && currentWorkspace.profile.pushEnabled,
+                        onChangeMonth = viewModel::shiftMonthlyReportMonth,
+                        onClose = viewModel::closeMonthlyReport,
+                        onCopied = { viewModel.showToast("متن گزارش هوشمند ماهانه کپی شد.") }
                     )
                 }
 

@@ -238,15 +238,13 @@ fun ExpenseFormDialog(
                             Column {
                                 Text("مبلغ ($monthLabel)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
                                 Spacer(modifier = Modifier.height(6.dp))
-                                JoghdTextField(
+                                JoghdAmountField(
                                     value = amountInput,
                                     onValueChange = {
                                         amountInput = it
                                         if (error.isNotEmpty()) error = ""
                                     },
                                     placeholder = "۰",
-                                    isLtr = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     textStyle = TextStyle(
                                         fontFamily = VazirmatnFontFamily,
                                         fontSize = 24.sp,
@@ -255,15 +253,6 @@ fun ExpenseFormDialog(
                                     ),
                                     modifier = Modifier.testTag("expense_amount_input")
                                 )
-                                if (parsedAmount != null && parsedAmount > 0L) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "${formatToman(parsedAmount)} تومان",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Violet
-                                    )
-                                }
                             }
 
                             Column {
@@ -661,12 +650,10 @@ fun CategoryFormDialog(
                             Column {
                                 Text("سقف بودجه ماهانه (تومان)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
                                 Spacer(modifier = Modifier.height(6.dp))
-                                JoghdTextField(
+                                JoghdAmountField(
                                     value = budgetText,
                                     onValueChange = { budgetText = it },
-                                    placeholder = "مثلاً ۲,۰۰۰,۰۰۰",
-                                    isLtr = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    placeholder = "مثلاً ۲٬۰۰۰٬۰۰۰",
                                     modifier = Modifier.testTag("category_budget_input")
                                 )
                             }

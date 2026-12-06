@@ -88,10 +88,14 @@ import com.example.ui.theme.VioletDark
 import com.example.ui.theme.VioletTint
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnBar
+import com.example.ui.theme.WarnSoft
+import com.example.util.MonthlySpendingReport
+import com.example.util.SplurgeVerdict
 import com.example.util.formatRelativePersianDate
 import com.example.util.formatReminderCountdown
 import com.example.util.formatToman
 import com.example.util.getMonthLabel
+import com.example.util.isNearEndOfJalaliMonth
 import com.example.util.shiftJalaliMonth
 import com.example.util.toPersianDigits
 import kotlin.math.abs
@@ -122,6 +126,7 @@ fun HomeScreen(
     nextUpcomingReminder: PaymentReminder? = null,
     pendingSmsTransactions: List<PendingBankTransaction> = emptyList(),
     hasGroups: Boolean = true,
+    monthlyReport: MonthlySpendingReport? = null,
     onChangeMonth: (String) -> Unit,
     onCopyPrevRecurring: () -> Unit,
     onDismissReminder: () -> Unit,
@@ -919,7 +924,7 @@ fun HomeScreen(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "رسید ماهانه",
+                                            text = "تحلیل ماهانه",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Ink
@@ -960,6 +965,123 @@ fun HomeScreen(
                                             color = VioletDark
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Smart Monthly Splurge & Wrap-Up Insight Teaser Card
+                if (monthlyReport != null && summary.expenseCount > 0) {
+                    item {
+                        val isAlert = monthlyReport.verdict == SplurgeVerdict.HEAVY_SPLURGE ||
+                            monthlyReport.verdict == SplurgeVerdict.MODERATE_SPLURGE
+                        val badgeBg = when (monthlyReport.verdict) {
+                            SplurgeVerdict.HEAVY_SPLURGE -> BadSoft
+                            SplurgeVerdict.MODERATE_SPLURGE -> WarnSoft
+                            SplurgeVerdict.SUPER_SAVER -> GoodSoft
+                            else -> VioletTint
+                        }
+                        val badgeFg = when (monthlyReport.verdict) {
+                            SplurgeVerdict.HEAVY_SPLURGE -> BadRed
+                            SplurgeVerdict.MODERATE_SPLURGE -> WarnAmber
+                            SplurgeVerdict.SUPER_SAVER -> GoodGreen
+                            else -> Violet
+                        }
+                        val showEndOfMonthTag = isNearEndOfJalaliMonth()
+
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = SurfaceWhite,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(26.dp))
+                                .clickable(onClick = onOpenMonthlyReceipt)
+                                .testTag("home_splurge_insight_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(shape = CircleShape, color = badgeBg) {
+                                            Text(
+                                                text = monthlyReport.verdict.badgeLabel,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = badgeFg,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        if (showEndOfMonthTag) {
+                                            Surface(shape = CircleShape, color = VioletTint) {
+                                                Text(
+                                                    text = "گزارش پایان ماه",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Violet,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "شاخص ولخرجی: ${toPersianDigits(monthlyReport.splurgeScore)}٪",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isAlert) badgeFg else InkSoft
+                                    )
+                                }
+
+                                Text(
+                                    text = monthlyReport.headline,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Ink
+                                )
+
+                                Text(
+                                    text = when {
+                                        monthlyReport.foodAndSnackSharePercent >= 28 && monthlyReport.foodAndSnackTotal > 0L ->
+                                            "این ماه ${formatToman(monthlyReport.foodAndSnackTotal)} تومان (${toPersianDigits(monthlyReport.foodAndSnackSharePercent)}٪ کل خرج‌ها) روی خوراکی و غذا خرج کردی."
+                                        monthlyReport.splurgeAmount > 0L ->
+                                            "برآورد ولخرجی و اضافه خرج ماه: ${formatToman(monthlyReport.splurgeAmount)} تومان. برای دیدن تحلیل کامل لمس کن."
+                                        else ->
+                                            monthlyReport.nextMonthTip
+                                    },
+                                    fontSize = 12.sp,
+                                    color = InkBody,
+                                    lineHeight = 19.sp
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "مشاهده گزارش و تحلیل کامل",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Violet
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        Icons.Filled.ChevronLeft,
+                                        contentDescription = null,
+                                        tint = Violet,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }

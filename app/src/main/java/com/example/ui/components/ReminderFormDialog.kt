@@ -242,22 +242,13 @@ fun ReminderFormDialog(
                 // Amount (optional)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("مبلغ تقریبی یا ثابت (تومان - اختیاری)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    JoghdTextField(
+                    JoghdAmountField(
                         value = amountText,
                         onValueChange = { amountText = it; errorMsg = null },
-                        placeholder = "مثلاً ۵,۰۰۰,۰۰۰ (خالی برای مبلغ متغیر)",
-                        isLtr = true,
+                        placeholder = "مثلاً ۵٬۰۰۰٬۰۰۰ (خالی برای مبلغ متغیر)",
                         isError = parsedAmount == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.testTag("reminder_amount_input")
                     )
-                    if (parsedAmount != null && parsedAmount > 0L) {
-                        Text(
-                            text = "معادل ${formatToman(parsedAmount)} تومان",
-                            fontSize = 11.sp,
-                            color = InkSoft
-                        )
-                    }
                 }
 
                 // Schedule Date Section

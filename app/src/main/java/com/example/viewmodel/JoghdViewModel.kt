@@ -101,6 +101,9 @@ class JoghdViewModel(
     private val _showMonthlyReceipt = MutableStateFlow(false)
     val showMonthlyReceipt: StateFlow<Boolean> = _showMonthlyReceipt.asStateFlow()
 
+    private val _monthlyReportMonth = MutableStateFlow<String?>(null)
+    val monthlyReportMonth: StateFlow<String?> = _monthlyReportMonth.asStateFlow()
+
     private val _showRemindersScreen = MutableStateFlow(false)
     val showRemindersScreen: StateFlow<Boolean> = _showRemindersScreen.asStateFlow()
 
@@ -319,6 +322,31 @@ class JoghdViewModel(
 
     fun setShowMonthlyReceipt(show: Boolean) {
         _showMonthlyReceipt.value = show
+        _monthlyReportMonth.value = if (show) {
+            currentWorkspaceOrNull()?.activeMonth ?: getCurrentJalaliMonthKey()
+        } else {
+            null
+        }
+    }
+
+    fun openMonthlyReport(monthKey: String? = null) {
+        val target = monthKey?.takeIf { isValidMonthKey(it) }
+            ?: currentWorkspaceOrNull()?.activeMonth
+            ?: getCurrentJalaliMonthKey()
+        _monthlyReportMonth.value = target
+        _showMonthlyReceipt.value = true
+    }
+
+    fun shiftMonthlyReportMonth(delta: Int) {
+        val current = _monthlyReportMonth.value
+            ?: currentWorkspaceOrNull()?.activeMonth
+            ?: getCurrentJalaliMonthKey()
+        _monthlyReportMonth.value = shiftJalaliMonth(current, delta)
+    }
+
+    fun closeMonthlyReport() {
+        _monthlyReportMonth.value = null
+        _showMonthlyReceipt.value = false
     }
 
     // ==================== PERSONAL WORKSPACE ACTIONS ====================

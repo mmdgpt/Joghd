@@ -290,23 +290,14 @@ fun ClassifyBankSmsDialog(
                         }
                     }
 
-                    JoghdTextField(
+                    JoghdAmountField(
                         value = amountText,
                         onValueChange = { amountText = it; errorMsg = null },
                         placeholder = "مبلغ به تومان",
-                        isLtr = true,
                         isError = parsedAmount == null || parsedAmount <= 0L,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        wordsColor = if (isWithdrawal) BadRed else GoodGreen,
                         modifier = Modifier.testTag("sms_amount_input")
                     )
-                    if (parsedAmount != null && parsedAmount > 0L) {
-                        Text(
-                            text = "${formatToman(parsedAmount)} تومان",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isWithdrawal) BadRed else GoodGreen
-                        )
-                    }
                 }
 
                 // Reason input + quick chips

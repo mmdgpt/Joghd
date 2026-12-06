@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -82,6 +83,7 @@ import com.example.ui.theme.VioletIconAccent
 import com.example.ui.theme.VioletTint
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnSoft
+import com.example.util.formatNextEndOfMonthScheduleLabel
 import com.example.util.toPersianDigits
 import kotlinx.coroutines.launch
 
@@ -93,9 +95,12 @@ fun ProfileScreen(
     hasSmsPermission: Boolean = false,
     isIgnoringBatteryOptimizations: Boolean = true,
     pendingSmsCount: Int = 0,
+    endOfMonthReportEnabled: Boolean = true,
     onSaveProfile: suspend (UserProfile) -> Boolean,
     onOpenReminders: () -> Unit,
     onOpenPushIntro: () -> Unit,
+    onToggleEndOfMonthReport: (Boolean) -> Unit = {},
+    onOpenMonthlyReport: () -> Unit = {},
     onToggleSmsAutoDetect: (Boolean) -> Unit = {},
     onOpenPermissionsSetup: () -> Unit = {},
     onClearAllData: () -> Unit,
@@ -343,6 +348,79 @@ fun ProfileScreen(
                                     uncheckedTrackColor = InkFaint
                                 ),
                                 modifier = Modifier.testTag("profile_push_switch")
+                            )
+                        }
+
+                        // End-of-Month Smart Report Notification Switch
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(BgPage)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(VioletTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VioletIconAccent)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("گزارش و اعلان پایان ماه", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                                Text(
+                                    text = if (endOfMonthReportEnabled && pushEnabled) {
+                                        "روز آخر ماه · نوبت بعدی: ${formatNextEndOfMonthScheduleLabel()}"
+                                    } else {
+                                        "ارسال تحلیل ولخرجی و گزارش کامل در روز آخر هر ماه"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = InkSoft,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = endOfMonthReportEnabled && pushEnabled,
+                                onCheckedChange = { checked ->
+                                    if (checked && !pushEnabled) {
+                                        pushEnabled = true
+                                        scope.launch {
+                                            onSaveProfile(profile.copy(pushEnabled = true))
+                                        }
+                                    }
+                                    onToggleEndOfMonthReport(checked)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = SurfaceWhite,
+                                    checkedTrackColor = Violet,
+                                    uncheckedThumbColor = SurfaceWhite,
+                                    uncheckedTrackColor = InkFaint
+                                ),
+                                modifier = Modifier.testTag("profile_end_of_month_report_switch")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenMonthlyReport,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LineColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_open_monthly_report_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "مشاهده گزارش و تحلیل ولخرجی این ماه",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Ink
                             )
                         }
 

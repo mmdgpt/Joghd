@@ -11,6 +11,7 @@ class BootReminderReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             val appContext = context.applicationContext
             ReminderNotificationManager.rescheduleFromCache(appContext)
+            MonthlyReportNotificationManager.rescheduleFromCache(appContext)
             BankSmsInboxSync.syncMissedBankSms(appContext, notifyIfFound = true)
         }
     }
