@@ -474,6 +474,15 @@ fun ClassifyBankSmsDialog(
                                     }
                                 }
                             }
+                            val activeWithdrawalGroup = groups.firstOrNull { it.id == selectedWithdrawalGroupId }
+                            if (activeWithdrawalGroup != null) {
+                                Text(
+                                    text = "این برداشت در «هزینه‌های مشترک» گروه «${activeWithdrawalGroup.name}» نیز ثبت و محاسبه می‌شود.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Violet
+                                )
+                            }
                         }
                     }
 
@@ -552,54 +561,82 @@ fun ClassifyBankSmsDialog(
                                 }
                             }
 
-                            if (groups.isNotEmpty()) {
-                                Text(
-                                    text = "یا ثبت به‌عنوان درآمد در گروه مشترک:",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = InkSoft
-                                )
-                                Row(
+                            val selectedDepositGroup = groups.firstOrNull { it.id == selectedGroupId }
+                            Text(
+                                text = "مقصد ثبت این واریز (شخصی یا درآمد گروه):",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Ink
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selectedGroupId == null) VioletTint else SurfaceWhite,
+                                    border = BorderStroke(1.dp, if (selectedGroupId == null) Violet else LineColor),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { selectedGroupId = null }
+                                        .testTag("sms_deposit_personal_option")
                                 ) {
+                                    Text(
+                                        text = "حساب شخصی",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedGroupId == null) Violet else InkSoft,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
+                                groups.forEach { grp ->
+                                    val active = selectedGroupId == grp.id
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (selectedGroupId == null) VioletTint else SurfaceWhite,
-                                        border = BorderStroke(1.dp, if (selectedGroupId == null) Violet else LineColor),
+                                        color = if (active) GoodSoft else SurfaceWhite,
+                                        border = BorderStroke(1.dp, if (active) GoodGreen else LineColor),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { selectedGroupId = null }
+                                            .clickable { selectedGroupId = grp.id }
+                                            .testTag("sms_deposit_group_${grp.id}")
                                     ) {
                                         Text(
-                                            text = "حساب شخصی",
+                                            text = "${grp.emoji} ${grp.name}",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (selectedGroupId == null) Violet else InkSoft,
+                                            color = if (active) GoodGreen else Ink,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                                         )
                                     }
-                                    groups.forEach { grp ->
-                                        val active = selectedGroupId == grp.id
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (active) GoodSoft else SurfaceWhite,
-                                            border = BorderStroke(1.dp, if (active) GoodGreen else LineColor),
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { selectedGroupId = grp.id }
-                                        ) {
-                                            Text(
-                                                text = "${grp.emoji} ${grp.name}",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (active) GoodGreen else Ink,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                            )
-                                        }
-                                    }
+                                }
+                            }
+                            if (selectedDepositGroup != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = GoodSoft,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "این واریز جز «درآمدهای مشترک» گروه «${selectedDepositGroup.name}» ثبت و در موجودی گروه محاسبه می‌شود.",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GoodGreen,
+                                        lineHeight = 17.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
+                            } else if (groups.isEmpty()) {
+                                Button(
+                                    onClick = onCreateGroup,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = VioletTint, contentColor = Violet),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 40.dp)
+                                ) {
+                                    Text("ساخت گروه برای ثبت درآمد مشترک", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

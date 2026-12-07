@@ -979,9 +979,12 @@ private fun JoghdAuthenticatedApp(
                 }
 
                 if (detailExpense != null) {
+                    val linkedGroup = groups.firstOrNull { it.id == detailExpense.groupId }
+                        ?: groups.firstOrNull { grp -> detailExpense.note?.contains("گروه ${grp.name}") == true }
                     ExpenseDetailDialog(
                         expense = detailExpense,
                         category = currentWorkspace.categories.firstOrNull { it.id == detailExpense.categoryId },
+                        group = linkedGroup,
                         onClose = { viewModel.openExpenseDetail(null) },
                         onEdit = { viewModel.openEditExpense(detailExpense) },
                         onDelete = { viewModel.deleteExpense(detailExpense.id) }

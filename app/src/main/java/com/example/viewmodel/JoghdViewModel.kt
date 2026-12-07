@@ -448,22 +448,23 @@ class JoghdViewModel(
         val catName = targetCat?.name ?: "دسته"
         val catEmoji = targetCat?.emoji ?: "🧾"
 
-        if (editing == null) {
-            val targetGroup = groups.value.firstOrNull { it.id == groupId } ?: groups.value.firstOrNull()
-            if (targetGroup == null) {
-                _showCreateGroup.value = true
-                showToast("ساخت و انتخاب گروه برای ثبت هزینه اجباری است.", true)
-                return
+        val targetGroup = groups.value.firstOrNull { it.id == groupId } ?: groups.value.firstOrNull()
+        if (targetGroup == null) {
+            _showCreateGroup.value = true
+            showToast("ساخت و انتخاب گروه برای ثبت هزینه اجباری است.", true)
+            return
+        }
+        val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        val personalNote = buildString {
+            append("گروه ${targetGroup.name}")
+            if (cleanedNote != null) {
+                append(" · ")
+                append(cleanedNote)
             }
-            val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
-            val personalNote = buildString {
-                append("گروه ${targetGroup.name}")
-                if (cleanedNote != null) {
-                    append(" · ")
-                    append(cleanedNote)
-                }
-            }.take(240)
+        }.take(240)
 
+        if (editing == null) {
+            val sharedExpId = repo.newSharedExpenseId()
             viewModelScope.launch {
                 repo.addExpense(
                     categoryId = categoryId,
@@ -474,11 +475,13 @@ class JoghdViewModel(
                     paymentMethod = paymentMethod,
                     expenseType = expenseType,
                     dayOfMonth = dayOfMonth,
-                    note = personalNote
+                    note = personalNote,
+                    groupId = targetGroup.id,
+                    sharedExpenseId = sharedExpId
                 )
                     .onSuccess {
                         val sharedExpense = SharedExpense(
-                            id = "",
+                            id = sharedExpId,
                             title = title.trim().take(80),
                             amount = amount,
                             categoryEmoji = catEmoji,
@@ -497,9 +500,9 @@ class JoghdViewModel(
                         )
                         closeExpenseModal()
                         if (groupResult.isSuccess) {
-                            showToast("هزینه در دسته «$catName» و گروه «${targetGroup.name}» ثبت شد.")
+                            showToast("هزینه در دسته «$catName» و هزینه‌های گروه «${targetGroup.name}» ثبت و محاسبه شد.")
                         } else {
-                            showToast("هزینه در دسته «$catName» ثبت شد اما ثبت در گروه «${targetGroup.name}» نیاز به اتصال اینترنت دارد.")
+                            showToast("هزینه در دسته «$catName» ثبت شد اما همگام‌سازی گروه «${targetGroup.name}» ناموفق بود.", true)
                         }
                     }
                     .onFailure {
@@ -508,6 +511,11 @@ class JoghdViewModel(
             }
             return
         }
+
+        val oldGroupId = editing.groupId
+            ?: groups.value.firstOrNull { editing.note?.contains("گروه ${it.name}") == true }?.id
+        val targetSharedExpId = editing.sharedExpenseId?.takeIf { it.isNotBlank() }
+            ?: repo.newSharedExpenseId()
 
         viewModelScope.launch {
             repo.updateExpense(
@@ -518,14 +526,48 @@ class JoghdViewModel(
                 paymentMethod = paymentMethod,
                 expenseType = expenseType,
                 dayOfMonth = dayOfMonth,
-                note = note
+                note = personalNote,
+                groupId = targetGroup.id,
+                sharedExpenseId = targetSharedExpId
             )
                 .onSuccess {
+                    if (!oldGroupId.isNullOrBlank() &&
+                        oldGroupId != targetGroup.id &&
+                        !editing.sharedExpenseId.isNullOrBlank()
+                    ) {
+                        repo.deleteSharedExpense(
+                            groupId = oldGroupId,
+                            monthKey = editing.monthKey,
+                            expenseId = editing.sharedExpenseId
+                        )
+                    }
+                    val updatedSharedExpense = SharedExpense(
+                        id = targetSharedExpId,
+                        title = title.trim().take(80),
+                        amount = amount,
+                        categoryEmoji = catEmoji,
+                        categoryLabel = catName,
+                        paidByUid = currentUserId,
+                        paidByName = ws.profile.name,
+                        paymentMethod = paymentMethod,
+                        dayOfMonth = dayOfMonth,
+                        note = cleanedNote,
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                    val groupResult = repo.saveSharedExpense(
+                        groupId = targetGroup.id,
+                        monthKey = editing.monthKey,
+                        expense = updatedSharedExpense
+                    )
                     closeExpenseModal()
-                    showToast("تغییرات هزینه ذخیره شد.")
+                    if (groupResult.isSuccess) {
+                        showToast("تغییرات هزینه و هزینه‌های گروه «${targetGroup.name}» ذخیره و محاسبه شد.")
+                    } else {
+                        showToast("تغییرات هزینه ذخیره شد اما به‌روزرسانی گروه «${targetGroup.name}» ناموفق بود.", true)
+                    }
                 }
                 .onFailure {
-                    showToast(toUserMessage(it, "ثبت هزینه ناموفق بود."), true)
+                    showToast(toUserMessage(it, "ذخیره تغییرات هزینه ناموفق بود."), true)
                 }
         }
     }
@@ -537,6 +579,13 @@ class JoghdViewModel(
         viewModelScope.launch {
             repo.deleteExpense(exp, catName)
                 .onSuccess {
+                    if (!exp.groupId.isNullOrBlank() && !exp.sharedExpenseId.isNullOrBlank()) {
+                        repo.deleteSharedExpense(
+                            groupId = exp.groupId,
+                            monthKey = exp.monthKey,
+                            expenseId = exp.sharedExpenseId
+                        )
+                    }
                     _detailExpenseId.value = null
                     showToast("هزینه حذف شد.")
                 }
@@ -947,6 +996,7 @@ class JoghdViewModel(
             }
         }.take(240)
         val dayOfMonth = getCurrentJalaliDay()
+        val sharedExpId = repo.newSharedExpenseId()
 
         viewModelScope.launch {
             repo.addExpense(
@@ -958,11 +1008,13 @@ class JoghdViewModel(
                 paymentMethod = paymentMethod,
                 expenseType = expenseType,
                 dayOfMonth = dayOfMonth,
-                note = combinedNote
+                note = combinedNote,
+                groupId = targetGroup.id,
+                sharedExpenseId = sharedExpId
             )
                 .onSuccess {
                     val sharedExpense = SharedExpense(
-                        id = "",
+                        id = sharedExpId,
                         title = reason.trim().take(80),
                         amount = amount,
                         categoryEmoji = targetCat.emoji,
@@ -981,9 +1033,9 @@ class JoghdViewModel(
                     )
                     onSuccess()
                     if (groupResult.isSuccess) {
-                        showToast("برداشت $bankName در دسته «${targetCat.name}» و گروه «${targetGroup.name}» ثبت شد.")
+                        showToast("برداشت $bankName در دسته «${targetCat.name}» و هزینه‌های گروه «${targetGroup.name}» ثبت و محاسبه شد.")
                     } else {
-                        showToast("برداشت $bankName در دسته «${targetCat.name}» ثبت شد اما ثبت در گروه «${targetGroup.name}» نیاز به اتصال اینترنت دارد.")
+                        showToast("برداشت $bankName در دسته «${targetCat.name}» ثبت شد اما همگام‌سازی گروه «${targetGroup.name}» ناموفق بود.", true)
                     }
                 }
                 .onFailure {
@@ -1012,6 +1064,9 @@ class JoghdViewModel(
             return
         }
         val monthKey = ws.activeMonth
+        val targetGroup = targetGroupId?.takeIf { it.isNotBlank() }?.let { gid ->
+            groups.value.firstOrNull { it.id == gid }
+        }
         viewModelScope.launch {
             val result = if (!targetGroupId.isNullOrBlank()) {
                 val income = SharedIncome(
@@ -1030,7 +1085,18 @@ class JoghdViewModel(
                     }.take(240),
                     createdAtMillis = System.currentTimeMillis()
                 )
-                repo.saveSharedIncome(targetGroupId, monthKey, income)
+                repo.saveSharedIncome(targetGroupId, monthKey, income).also { saveRes ->
+                    if (saveRes.isSuccess) {
+                        repo.recordGroupDepositActivity(
+                            bankName = bankName,
+                            reason = reason,
+                            groupName = targetGroup?.name ?: "مشترک",
+                            amount = amount,
+                            monthKey = monthKey,
+                            note = note
+                        )
+                    }
+                }
             } else {
                 repo.recordBankDeposit(
                     bankName = bankName,
@@ -1046,9 +1112,13 @@ class JoghdViewModel(
                 .onSuccess {
                     onSuccess()
                     showToast(
-                        if (!targetGroupId.isNullOrBlank()) "واریز $bankName به‌عنوان درآمد مشترک ثبت شد."
-                        else if (addToMonthlyBudget) "واریز $bankName ثبت شد و به سقف بودجه اضافه شد."
-                        else "واریز $bankName در تاریخچه فعالیت‌ها ثبت شد."
+                        if (!targetGroupId.isNullOrBlank()) {
+                            "واریز $bankName در درآمد گروه «${targetGroup?.name ?: "مشترک"}» ثبت و محاسبه شد."
+                        } else if (addToMonthlyBudget) {
+                            "واریز $bankName ثبت شد و به سقف بودجه اضافه شد."
+                        } else {
+                            "واریز $bankName در تاریخچه فعالیت‌ها ثبت شد."
+                        }
                     )
                 }
                 .onFailure {

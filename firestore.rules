@@ -105,7 +105,8 @@ service cloud.firestore {
       let data = incoming();
       return data.keys().hasOnly([
           'ownerId', 'categoryId', 'monthKey', 'title', 'amount',
-          'paymentMethod', 'expenseType', 'note', 'dayOfMonth', 'createdAt', 'updatedAt'
+          'paymentMethod', 'expenseType', 'note', 'dayOfMonth',
+          'groupId', 'sharedExpenseId', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && isNonEmptyString(data.categoryId, 64)
@@ -115,6 +116,8 @@ service cloud.firestore {
         && data.paymentMethod in ['card', 'cash', 'online']
         && data.expenseType in ['regular', 'recurring']
         && isOptionalString(data, 'note', 240)
+        && isOptionalString(data, 'groupId', 64)
+        && isOptionalString(data, 'sharedExpenseId', 64)
         && data.dayOfMonth is int && data.dayOfMonth >= 1 && data.dayOfMonth <= 31
         && isValidTimestamp(data.updatedAt)
         && (isCreate

@@ -97,6 +97,8 @@ data class ExpenseDoc(
     val expenseType: String = "regular",
     val note: String? = null,
     val dayOfMonth: Int = 1,
+    val groupId: String? = null,
+    val sharedExpenseId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -110,6 +112,8 @@ data class ExpenseDoc(
         expenseType = ExpenseType.fromWire(expenseType),
         note = note,
         dayOfMonth = dayOfMonth.coerceIn(1, 31),
+        groupId = groupId?.takeIf { it.isNotBlank() },
+        sharedExpenseId = sharedExpenseId?.takeIf { it.isNotBlank() },
         createdAt = createdAt.toIsoString()
     )
 }

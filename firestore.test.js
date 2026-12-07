@@ -127,8 +127,19 @@ describe('Joghd Firestore Security Rules', () => {
         paymentMethod: 'card',
         expenseType: 'regular',
         dayOfMonth: 12,
+        groupId: 'grp_home',
+        sharedExpenseId: 'gexp_123456',
         createdAt: now,
         updatedAt: now,
+      })
+    );
+
+    await assertSucceeds(
+      alice.collection('users').doc('alice').collection('expenses').doc('exp_1').update({
+        amount: 420000,
+        groupId: 'grp_travel',
+        sharedExpenseId: 'gexp_123456',
+        updatedAt: nowTimestamp(),
       })
     );
 

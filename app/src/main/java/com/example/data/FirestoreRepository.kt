@@ -32,9 +32,12 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -64,6 +67,8 @@ class FirestoreRepository(context: Context) {
 
     private fun newDocId(prefix: String): String =
         "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+
+    fun newSharedExpenseId(): String = newDocId("gexp")
 
     private suspend fun commitBatchResilient(
         batch: WriteBatch,
@@ -419,7 +424,9 @@ class FirestoreRepository(context: Context) {
         paymentMethod: PaymentMethod,
         expenseType: ExpenseType,
         dayOfMonth: Int,
-        note: String?
+        note: String?,
+        groupId: String? = null,
+        sharedExpenseId: String? = null
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val expId = newDocId("exp")
@@ -437,6 +444,8 @@ class FirestoreRepository(context: Context) {
             put("expenseType", expenseType.wireKey)
             note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it.take(240)) }
             put("dayOfMonth", dayOfMonth.coerceIn(1, 31))
+            groupId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("groupId", it.take(64)) }
+            sharedExpenseId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("sharedExpenseId", it.take(64)) }
             put("createdAt", FieldValue.serverTimestamp())
             put("updatedAt", FieldValue.serverTimestamp())
         }
@@ -468,7 +477,9 @@ class FirestoreRepository(context: Context) {
         paymentMethod: PaymentMethod,
         expenseType: ExpenseType,
         dayOfMonth: Int,
-        note: String?
+        note: String?,
+        groupId: String? = null,
+        sharedExpenseId: String? = null
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val path = "users/$uid/expenses/$expenseId"
@@ -487,11 +498,21 @@ class FirestoreRepository(context: Context) {
         } else {
             updates["note"] = FieldValue.delete()
         }
-        try {
-            expensesCol(uid).document(expenseId).update(updates).await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+        val cleanGroupId = groupId?.trim()?.take(64)
+        if (!cleanGroupId.isNullOrEmpty()) {
+            updates["groupId"] = cleanGroupId
+        } else {
+            updates["groupId"] = FieldValue.delete()
         }
+        val cleanSharedId = sharedExpenseId?.trim()?.take(64)
+        if (!cleanSharedId.isNullOrEmpty()) {
+            updates["sharedExpenseId"] = cleanSharedId
+        } else {
+            updates["sharedExpenseId"] = FieldValue.delete()
+        }
+        val batch = db.batch()
+        batch.update(expensesCol(uid).document(expenseId), updates)
+        commitBatchResilient(batch, OperationType.UPDATE, path)
     }
 
     suspend fun deleteExpense(
@@ -830,6 +851,43 @@ class FirestoreRepository(context: Context) {
         commitBatchResilient(batch, OperationType.CREATE, path)
     }
 
+    suspend fun recordGroupDepositActivity(
+        bankName: String,
+        reason: String,
+        groupName: String,
+        amount: Long,
+        monthKey: String,
+        note: String?
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val actId = newDocId("act")
+        val path = "users/$uid/activities/$actId"
+        val cleanReason = reason.trim().take(70)
+        val cleanBank = bankName.trim().take(36).ifEmpty { "بانک" }
+        val detailText = buildString {
+            append("درآمد گروه «$groupName» · واریز پیامکی $cleanBank")
+            note?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                append(" · ")
+                append(it)
+            }
+        }.take(200)
+
+        val actData = mapOf(
+            "ownerId" to uid,
+            "icon" to ActivityIconType.BUDGET.wireKey,
+            "summary" to "واریز به گروه «$groupName»: «$cleanReason»".take(120),
+            "detail" to detailText,
+            "financialLabel" to "+ ${formatToman(amount)} تومان".take(80),
+            "status" to ActivityStatus.CREDIT.wireKey,
+            "monthKey" to monthKey,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+
+        val batch = db.batch()
+        batch.set(activitiesCol(uid).document(actId), actData)
+        commitBatchResilient(batch, OperationType.CREATE, path)
+    }
+
     // ==================== SHARED GROUPS & INVITE LINKS ====================
 
     fun observeMyGroups(uid: String): Flow<List<SharedGroup>> {
@@ -1115,6 +1173,95 @@ class FirestoreRepository(context: Context) {
         }
     }
 
+    private fun buildLedgerWritePayload(
+        groupId: String,
+        monthKey: String,
+        ledger: GroupMonthLedger
+    ): Pair<Map<String, Any>, Map<String, Any>> {
+        val incomesMap = ledger.incomes.associate { it.id to it.toLedgerEntryMap() }
+        val expensesMap = ledger.expenses.associate { it.id to it.toLedgerEntryMap() }
+        val monthPayload = mapOf(
+            "groupId" to groupId,
+            "monthKey" to monthKey,
+            "incomes" to incomesMap,
+            "expenses" to expensesMap,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val groupUpdates = mapOf(
+            "latestMonthKey" to monthKey,
+            "latestIncomeTotal" to ledger.totalIncome,
+            "latestExpenseTotal" to ledger.totalExpense,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return monthPayload to groupUpdates
+    }
+
+    private suspend fun mutateGroupMonthLedgerResilient(
+        groupId: String,
+        monthKey: String,
+        operation: OperationType,
+        requireExisting: Boolean = false,
+        transform: (GroupMonthLedger) -> GroupMonthLedger
+    ) {
+        val monthRef = groupMonthDocRef(groupId, monthKey)
+        val groupRef = groupsCol().document(groupId)
+        val path = "groups/$groupId/months/$monthKey"
+
+        var needsOfflineBatchFallback = false
+        try {
+            val completed = withTimeoutOrNull(4_000L) {
+                db.runTransaction { tx ->
+                    val snap = tx.get(monthRef)
+                    if (requireExisting && !snap.exists()) return@runTransaction
+                    val current = parseGroupMonthLedger(
+                        groupId = groupId,
+                        monthKey = monthKey,
+                        rawData = if (snap.exists()) snap.data else null
+                    )
+                    val updated = transform(current)
+                    val (monthPayload, groupUpdates) = buildLedgerWritePayload(groupId, monthKey, updated)
+                    tx.set(monthRef, monthPayload)
+                    tx.update(groupRef, groupUpdates)
+                }.await()
+                true
+            }
+            if (completed == null) {
+                needsOfflineBatchFallback = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            when (e.code) {
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+                FirebaseFirestoreException.Code.ABORTED -> {
+                    needsOfflineBatchFallback = true
+                }
+                else -> handleFirestoreError(e, operation, path)
+            }
+        } catch (e: Exception) {
+            handleFirestoreError(e, operation, path)
+        }
+
+        if (needsOfflineBatchFallback) {
+            val cachedSnap = runCatching { monthRef.get(Source.CACHE).await() }.getOrNull()
+            if (requireExisting && (cachedSnap == null || !cachedSnap.exists())) {
+                return
+            }
+            val current = parseGroupMonthLedger(
+                groupId = groupId,
+                monthKey = monthKey,
+                rawData = if (cachedSnap != null && cachedSnap.exists()) cachedSnap.data else null
+            )
+            val updated = transform(current)
+            val (monthPayload, groupUpdates) = buildLedgerWritePayload(groupId, monthKey, updated)
+            val batch = db.batch()
+            batch.set(monthRef, monthPayload)
+            batch.update(groupRef, groupUpdates)
+            commitBatchResilient(batch, operation, path)
+        }
+    }
+
     suspend fun saveSharedIncome(
         groupId: String,
         monthKey: String,
@@ -1122,48 +1269,14 @@ class FirestoreRepository(context: Context) {
     ): Result<Unit> = runCatching {
         requireUserId()
         val entryId = income.id.ifBlank { newDocId("inc") }
-        val monthRef = groupMonthDocRef(groupId, monthKey)
-        val groupRef = groupsCol().document(groupId)
-        val path = "groups/$groupId/months/$monthKey"
-
-        try {
-            db.runTransaction { tx ->
-                val snap = tx.get(monthRef)
-                val existingLedger = parseGroupMonthLedger(groupId, monthKey, if (snap.exists()) snap.data else null)
-
-                val incomesMap = existingLedger.incomes
-                    .associate { it.id to it.toLedgerEntryMap() }
-                    .toMutableMap()
-                incomesMap[entryId] = income.copy(id = entryId).toLedgerEntryMap()
-
-                val expensesMap = existingLedger.expenses
-                    .associate { it.id to it.toLedgerEntryMap() }
-
-                val totalIncome = existingLedger.incomes
-                    .filterNot { it.id == entryId }
-                    .sumOf { it.amount } + income.amount
-                val totalExpense = existingLedger.totalExpense
-
-                val payload = mapOf(
-                    "groupId" to groupId,
-                    "monthKey" to monthKey,
-                    "incomes" to incomesMap,
-                    "expenses" to expensesMap,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                tx.set(monthRef, payload)
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "latestMonthKey" to monthKey,
-                        "latestIncomeTotal" to totalIncome,
-                        "latestExpenseTotal" to totalExpense,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }.await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+        val normalized = income.copy(id = entryId)
+        mutateGroupMonthLedgerResilient(
+            groupId = groupId,
+            monthKey = monthKey,
+            operation = OperationType.WRITE
+        ) { current ->
+            val updatedIncomes = current.incomes.filterNot { it.id == entryId } + normalized
+            current.copy(incomes = updatedIncomes)
         }
     }
 
@@ -1173,42 +1286,13 @@ class FirestoreRepository(context: Context) {
         incomeId: String
     ): Result<Unit> = runCatching {
         requireUserId()
-        val monthRef = groupMonthDocRef(groupId, monthKey)
-        val groupRef = groupsCol().document(groupId)
-        val path = "groups/$groupId/months/$monthKey"
-
-        try {
-            db.runTransaction { tx ->
-                val snap = tx.get(monthRef)
-                if (!snap.exists()) return@runTransaction
-                val existingLedger = parseGroupMonthLedger(groupId, monthKey, snap.data)
-
-                val remainingIncomes = existingLedger.incomes.filterNot { it.id == incomeId }
-                val incomesMap = remainingIncomes.associate { it.id to it.toLedgerEntryMap() }
-                val expensesMap = existingLedger.expenses.associate { it.id to it.toLedgerEntryMap() }
-
-                tx.set(
-                    monthRef,
-                    mapOf(
-                        "groupId" to groupId,
-                        "monthKey" to monthKey,
-                        "incomes" to incomesMap,
-                        "expenses" to expensesMap,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "latestMonthKey" to monthKey,
-                        "latestIncomeTotal" to remainingIncomes.sumOf { it.amount },
-                        "latestExpenseTotal" to existingLedger.totalExpense,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }.await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
+        mutateGroupMonthLedgerResilient(
+            groupId = groupId,
+            monthKey = monthKey,
+            operation = OperationType.DELETE,
+            requireExisting = true
+        ) { current ->
+            current.copy(incomes = current.incomes.filterNot { it.id == incomeId })
         }
     }
 
@@ -1219,50 +1303,14 @@ class FirestoreRepository(context: Context) {
     ): Result<Unit> = runCatching {
         requireUserId()
         val entryId = expense.id.ifBlank { newDocId("gexp") }
-        val monthRef = groupMonthDocRef(groupId, monthKey)
-        val groupRef = groupsCol().document(groupId)
-        val path = "groups/$groupId/months/$monthKey"
-
-        try {
-            db.runTransaction { tx ->
-                val snap = tx.get(monthRef)
-                val existingLedger = parseGroupMonthLedger(groupId, monthKey, if (snap.exists()) snap.data else null)
-
-                val incomesMap = existingLedger.incomes
-                    .associate { it.id to it.toLedgerEntryMap() }
-
-                val expensesMap = existingLedger.expenses
-                    .associate { it.id to it.toLedgerEntryMap() }
-                    .toMutableMap()
-                expensesMap[entryId] = expense.copy(id = entryId).toLedgerEntryMap()
-
-                val totalIncome = existingLedger.totalIncome
-                val totalExpense = existingLedger.expenses
-                    .filterNot { it.id == entryId }
-                    .sumOf { it.amount } + expense.amount
-
-                tx.set(
-                    monthRef,
-                    mapOf(
-                        "groupId" to groupId,
-                        "monthKey" to monthKey,
-                        "incomes" to incomesMap,
-                        "expenses" to expensesMap,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "latestMonthKey" to monthKey,
-                        "latestIncomeTotal" to totalIncome,
-                        "latestExpenseTotal" to totalExpense,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }.await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+        val normalized = expense.copy(id = entryId)
+        mutateGroupMonthLedgerResilient(
+            groupId = groupId,
+            monthKey = monthKey,
+            operation = OperationType.WRITE
+        ) { current ->
+            val updatedExpenses = current.expenses.filterNot { it.id == entryId } + normalized
+            current.copy(expenses = updatedExpenses)
         }
     }
 
@@ -1272,42 +1320,13 @@ class FirestoreRepository(context: Context) {
         expenseId: String
     ): Result<Unit> = runCatching {
         requireUserId()
-        val monthRef = groupMonthDocRef(groupId, monthKey)
-        val groupRef = groupsCol().document(groupId)
-        val path = "groups/$groupId/months/$monthKey"
-
-        try {
-            db.runTransaction { tx ->
-                val snap = tx.get(monthRef)
-                if (!snap.exists()) return@runTransaction
-                val existingLedger = parseGroupMonthLedger(groupId, monthKey, snap.data)
-
-                val incomesMap = existingLedger.incomes.associate { it.id to it.toLedgerEntryMap() }
-                val remainingExpenses = existingLedger.expenses.filterNot { it.id == expenseId }
-                val expensesMap = remainingExpenses.associate { it.id to it.toLedgerEntryMap() }
-
-                tx.set(
-                    monthRef,
-                    mapOf(
-                        "groupId" to groupId,
-                        "monthKey" to monthKey,
-                        "incomes" to incomesMap,
-                        "expenses" to expensesMap,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "latestMonthKey" to monthKey,
-                        "latestIncomeTotal" to existingLedger.totalIncome,
-                        "latestExpenseTotal" to remainingExpenses.sumOf { it.amount },
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }.await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
+        mutateGroupMonthLedgerResilient(
+            groupId = groupId,
+            monthKey = monthKey,
+            operation = OperationType.DELETE,
+            requireExisting = true
+        ) { current ->
+            current.copy(expenses = current.expenses.filterNot { it.id == expenseId })
         }
     }
 }

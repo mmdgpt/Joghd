@@ -116,6 +116,8 @@ data class Expense(
     val expenseType: ExpenseType,
     val note: String? = null,
     val dayOfMonth: Int,
+    val groupId: String? = null,
+    val sharedExpenseId: String? = null,
     val createdAt: String
 )
 

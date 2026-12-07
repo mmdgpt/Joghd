@@ -49,6 +49,8 @@
         "expenseType": { "type": "string" },
         "note": { "type": "string" },
         "dayOfMonth": { "type": "integer" },
+        "groupId": { "type": "string", "description": "Optional linked shared group ID where this expense is synced" },
+        "sharedExpenseId": { "type": "string", "description": "Optional linked entry ID inside groups/{groupId}/months/{monthKey}.expenses" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
